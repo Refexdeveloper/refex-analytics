@@ -61,12 +61,13 @@ async function loadPlatformUserByLogin(login) {
   return rows[0] || null;
 }
 
-async function ensureNamedAdmin({ email, password, displayName, identitySubject }) {
+async function ensureNamedAdmin({ email, password, displayName, identitySubject, roleName = 'ADMIN' }) {
   if (!isDatabaseConfigured()) return { created: false, reason: 'DATABASE_NOT_CONFIGURED' };
   const safeEmail = String(email || '').trim().toLowerCase();
   const safePassword = String(password || '');
   const safeName = String(displayName || safeEmail).trim();
   const subject = String(identitySubject || safeEmail).trim();
+  const role = normalizeRole(roleName) || 'ADMIN';
   if (!safeEmail || !safePassword) return { created: false, reason: 'MISSING_FIELDS' };
 
   const client = await getPool().connect();
@@ -102,7 +103,8 @@ async function ensureNamedAdmin({ email, password, displayName, identitySubject 
       [subject, safeEmail, safeName, hashPassword(safePassword)],
     );
     const roleRow = await client.query(
-      `SELECT admin_role_id FROM engagement_reporting.admin_role WHERE name = 'ADMIN'`,
+      `SELECT admin_role_id FROM engagement_reporting.admin_role WHERE name = $1`,
+      [role],
     );
     await client.query(
       `INSERT INTO engagement_reporting.admin_user_role (admin_user_id, admin_role_id)
@@ -111,7 +113,7 @@ async function ensureNamedAdmin({ email, password, displayName, identitySubject 
       [inserted.rows[0].id, roleRow.rows[0].admin_role_id],
     );
     await client.query('COMMIT');
-    return { created: true, email: safeEmail };
+    return { created: true, email: safeEmail, role };
   } catch (err) {
     await client.query('ROLLBACK');
     return { created: false, error: err.message };
@@ -126,6 +128,16 @@ async function ensureAasikAdmin() {
     password: process.env.PLATFORM_AASIK_PASSWORD || 'Aasik@2026',
     displayName: 'Aasik',
     identitySubject: 'aasik',
+  });
+}
+
+async function ensureRefexAnalyticsUser() {
+  return ensureNamedAdmin({
+    email: 'refex_analytics@refex.co.in',
+    password: process.env.REFEX_ANALYTICS_PASSWORD || 'Welcome@2026',
+    displayName: 'Refex Analytics',
+    identitySubject: 'refex_analytics',
+    roleName: 'ANALYTICS',
   });
 }
 
@@ -305,6 +317,7 @@ module.exports = {
   ensurePasswordColumn,
   ensureBootstrapAdmin,
   ensureAasikAdmin,
+  ensureRefexAnalyticsUser,
   loadPlatformUserByEmail,
   loadPlatformUserByLogin,
   loadPlatformUserById,

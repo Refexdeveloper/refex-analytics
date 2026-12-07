@@ -14,6 +14,7 @@ const { isDatabaseConfigured } = require('../lib/db');
 const {
   ensureBootstrapAdmin,
   ensureAasikAdmin,
+  ensureRefexAnalyticsUser,
   loadPlatformUserByLogin,
   normalizeRole,
 } = require('../lib/platformUsers');
@@ -44,9 +45,18 @@ const DEMO_USERS = [
   {
     id: 'demo-analytics',
     email: 'analytics@refex.co.in',
+    username: 'analytics',
     display_name: 'Analytics User',
     role: 'ANALYTICS',
     password: process.env.ANALYTICS_DEMO_PASSWORD || 'Analytics@2026',
+  },
+  {
+    id: 'demo-refex-analytics',
+    email: 'refex_analytics@refex.co.in',
+    username: 'refex_analytics',
+    display_name: 'Refex Analytics',
+    role: 'ANALYTICS',
+    password: process.env.REFEX_ANALYTICS_PASSWORD || 'Welcome@2026',
   },
 ];
 
@@ -76,6 +86,7 @@ function findDemoUser(login) {
     .toLowerCase();
   if (!raw) return null;
   return (
+    DEMO_USERS.find((u) => u.username && u.username.toLowerCase() === raw) ||
     DEMO_USERS.find((u) => u.email.toLowerCase() === raw) ||
     DEMO_USERS.find((u) => u.email.toLowerCase().startsWith(`${raw}@`)) ||
     null
@@ -139,6 +150,7 @@ router.post('/login', async (req, res) => {
 
     await ensureBootstrapAdmin();
     await ensureAasikAdmin();
+    await ensureRefexAnalyticsUser();
 
     const user = await loadPlatformUserByLogin(email);
     if (!user || !user.is_active) {

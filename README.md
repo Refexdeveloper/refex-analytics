@@ -14,6 +14,7 @@ Open http://localhost:5179/ → redirects to **`/login`** (username + password).
 
 | Username / email | Password | Notes |
 |------------------|----------|--------|
+| `refex_analytics` | `Welcome@2026` | Primary analytics login |
 | `mohamedaasik.m@refex.co.in` | `Refex@2026` | Demo / bootstrap admin |
 | `aasik@refex.co.in` | `Aasik@2026` | Demo admin |
 | `analytics@refex.co.in` | `Analytics@2026` | Demo analytics role |
