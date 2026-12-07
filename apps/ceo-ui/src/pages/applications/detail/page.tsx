@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   applicationDetailTabsForRole,
@@ -37,15 +37,21 @@ import { catalogEntryForApp } from '@/seeds/refexAppCatalog';
 import { buildEmbedDashboardPath, readEmbedFromSearch, readEmbedReturnUrl, resolveDashboardIdentity, withEmbedParams } from '@/lib/embedMode';
 import { personalGreeting } from '@/lib/timeGreeting';
 import { useAuth } from '@/hooks/AuthContext';
+import { useCeoRouteApplicationId } from '@/lib/CeoRouteContext';
+import { ceoViewByPathname, ceoViewPath } from '@/lib/ceoViews';
 
 type TabId = AppDetailTabId;
 
 export default function ApplicationDetail() {
-  const { id } = useParams<{ id: string }>();
+  const { id: paramId } = useParams<{ id: string }>();
+  const ceoRouteId = useCeoRouteApplicationId();
+  const id = paramId || ceoRouteId || undefined;
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const embed = readEmbedFromSearch(searchParams);
+  const ceoView = ceoViewByPathname(location.pathname);
   const embedReturnTo = readEmbedReturnUrl(searchParams);
   const embedIdentity = resolveDashboardIdentity(searchParams, user);
   const [appRevision, setAppRevision] = useState(0);
@@ -115,6 +121,13 @@ export default function ApplicationDetail() {
   }, [searchParams, setSearchParams, tabs]);
 
   const setTab = (tab: string) => {
+    // On stable CEO URLs (/techhelpdesk, /travel/records, …) keep the short path.
+    if (ceoView) {
+      const path = ceoViewPath(ceoView.slug, tab === 'records' ? 'records' : 'dashboard');
+      const next = withEmbedParams(searchParams, { tab });
+      navigate(`${path}?${next.toString()}`, { replace: true });
+      return;
+    }
     setSearchParams(withEmbedParams(searchParams, { tab }), { replace: true });
   };
 
@@ -245,7 +258,15 @@ export default function ApplicationDetail() {
             </div>
             <button
               type="button"
-              onClick={() => navigate(buildEmbedDashboardPath(id, embedReturnTo, searchParams), { replace: true })}
+              onClick={() => {
+                if (ceoView) {
+                  const next = withEmbedParams(searchParams, { tab: 'dashboard' });
+                  navigate(`${ceoViewPath(ceoView.slug, 'dashboard')}?${next.toString()}`, { replace: true });
+                  return;
+                }
+                if (!id) return;
+                navigate(buildEmbedDashboardPath(id, embedReturnTo, searchParams), { replace: true });
+              }}
               className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#EAF2FF] px-3 text-xs font-semibold text-[#3977BE] ring-1 ring-[#D0E0F5] hover:bg-[#DCE8FA]"
             >
               <LayoutDashboard className="h-3.5 w-3.5" />

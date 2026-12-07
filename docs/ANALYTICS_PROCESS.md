@@ -9,20 +9,29 @@
 
 Do **not** change mail/cron code in this repo. Do **not** deploy Cloud Run / push Kissflow CEO URLs until product owner approves.
 
-## CEO dashboards (stable paths)
+## CEO dashboards — separate views & URLs
 
-| Slug | Application ID |
-|------|----------------|
-| `/techhelpdesk` | `IT_Service_Management_A00` |
-| `/travel` | `Expense_and_Travel_Management_A00` |
-| `/expense` | `EMS_001_A00` |
-| `/solar` | `Solar_Site_Expense_Governance_Syst_A00` |
+Each CEO app is its **own view** with a **stable short URL** (address bar stays on the slug).
+
+| View | Dashboard URL | Records URL |
+|------|---------------|-------------|
+| Tech Helpdesk | `/techhelpdesk` | `/techhelpdesk/records` |
+| Travel | `/travel` | `/travel/records` |
+| Expense | `/expense` | `/expense/records` |
+| Solar | `/solar` | `/solar/records` |
+
+Catalog: `apps/ceo-ui/src/lib/ceoViews.ts`  
+Shell: `apps/ceo-ui/src/pages/ceo/CeoEmbedView.tsx` (same embed UI as NE)
+
+Local examples:
+- http://localhost:5179/techhelpdesk
+- http://localhost:5179/travel/records
 
 After an **approved** deploy, Kissflow CEO components point at:
 
 `https://<analytics-ceo-host>/<slug>`
 
-Until then, use local URLs only (`http://localhost:5179/<slug>`).
+Until then, use local URLs only.
 
 ## Where to change what
 

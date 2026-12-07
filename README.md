@@ -8,16 +8,16 @@ Analytics owns **query params + dashboard logic** here.
 **Deploy / Cloud Run / Kissflow URL cutover: only after explicit approval.**  
 See [`docs/ANALYTICS_PROCESS.md`](docs/ANALYTICS_PROCESS.md).
 
-## CEO paths (local)
+## CEO views & URLs (separate per app)
 
-| Dashboard | Path |
-|-----------|------|
-| Tech Helpdesk | http://localhost:5179/techhelpdesk |
-| Travel | http://localhost:5179/travel |
-| Expense | http://localhost:5179/expense |
-| Solar | http://localhost:5179/solar |
+| View | Dashboard | Records |
+|------|-----------|---------|
+| Tech Helpdesk | http://localhost:5179/techhelpdesk | …/techhelpdesk/records |
+| Travel | http://localhost:5179/travel | …/travel/records |
+| Expense | http://localhost:5179/expense | …/expense/records |
+| Solar | http://localhost:5179/solar | …/solar/records |
 
-Query params (analytics-owned): `period`, `entity`, `process_id`, `date_from`, `date_to`
+Index: http://localhost:5179/ — each card opens as its own view; URL stays on the short path.
 
 ## Run locally
 
