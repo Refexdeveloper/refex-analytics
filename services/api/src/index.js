@@ -6,6 +6,7 @@ const express = require('express');
 const cors = require('cors');
 const crypto = require('crypto');
 const dashboardRouter = require('./routes/ceoDashboard');
+const authRouter = require('./routes/auth');
 const { isDatabaseConfigured } = require('./lib/db');
 const { demoDashboard, demoRecords } = require('./demoData');
 
@@ -15,6 +16,7 @@ const forceDemo = String(process.env.ANALYTICS_DEMO || '').toLowerCase() === '1'
   || String(process.env.ANALYTICS_DEMO || '').toLowerCase() === 'true';
 const useDemo = forceDemo || !isDatabaseConfigured();
 
+/** CEO short-path apps (Kissflow embeds) */
 const CEO_SLUGS = {
   techhelpdesk: 'IT_Service_Management_A00',
   travel: 'Expense_and_Travel_Management_A00',
@@ -22,10 +24,66 @@ const CEO_SLUGS = {
   solar: 'Solar_Site_Expense_Governance_Syst_A00',
 };
 
+/**
+ * Full Notification Engine production catalog (same as admin-ui REFEX_APP_CATALOG).
+ * Applications + Dashboard list every app; only CEO_SLUGS get short embed URLs.
+ */
+const NE_APP_CATALOG = [
+  {
+    application_id: 'Project_Management_Tracker_A00',
+    application_name: 'Project Management Tracker',
+    process_name: 'Project Task',
+  },
+  {
+    application_id: 'Lead_Trcaker_A00',
+    application_name: 'Lead Tracker',
+    process_name: 'Lead Tracker Process',
+  },
+  {
+    application_id: 'Solar_Site_Expense_Governance_Syst_A00',
+    application_name: 'Solar Expense Hub',
+    process_name: 'Reinvestment Request',
+  },
+  {
+    application_id: 'IT_Service_Management_A00',
+    application_name: 'Tech Helpdesk',
+    process_name: 'Live IT Service Request',
+  },
+  {
+    application_id: 'Expense_and_Travel_Management_A00',
+    application_name: 'Travel Management',
+    process_name: 'Travel Management',
+  },
+  {
+    application_id: 'Procurement_to_Pay_A00',
+    application_name: 'Procurement to Pay',
+    process_name: 'Procurement to Pay',
+  },
+  {
+    application_id: 'EMS_001_A00',
+    application_name: 'Expense Management System',
+    process_name: 'Expense Request',
+  },
+];
+
+const CEO_SLUG_BY_APP_ID = Object.fromEntries(
+  Object.entries(CEO_SLUGS).map(([slug, id]) => [id, slug]),
+);
+
 function resolveAppId(param) {
   const key = String(param || '').trim().toLowerCase();
   if (CEO_SLUGS[key]) return CEO_SLUGS[key];
   return String(param || '').replace(/^(production|development)-/i, '');
+}
+
+function catalogEntry(applicationId) {
+  const id = resolveAppId(applicationId);
+  return NE_APP_CATALOG.find((row) => row.application_id === id) || null;
+}
+
+function embedUrlForApp(applicationId) {
+  const slug = CEO_SLUG_BY_APP_ID[resolveAppId(applicationId)];
+  return slug ? `/${slug}` : null;
 }
 
 const app = express();
@@ -46,6 +104,143 @@ app.get('/healthz', (_req, res) => {
     mirror_only: true,
     database_configured: isDatabaseConfigured(),
     demo_mode: useDemo,
+  });
+});
+
+/** Same login contract as Notification Engine Admin UI */
+app.use('/api/v1/auth', authRouter);
+
+const DEFAULT_METRIC_LABELS = {
+  sign_in_today: 'Signed in today',
+  sign_in_rate_overall: 'Adoption · overall',
+  sign_in_rate_today: 'Adoption today',
+  open_tickets: 'Open',
+  closed_tickets: 'Closed',
+};
+
+function demoMetricsFor(applicationId) {
+  const dash = useDemo ? demoDashboard(applicationId) : null;
+  if (dash?.metrics) return dash.metrics;
+  // Stable demo counts for non-CEO NE apps so Dashboard cards are not empty
+  const seed = String(applicationId || '').length * 17;
+  return {
+    total: 200 + (seed % 400),
+    pending: 20 + (seed % 40),
+    completed: 150 + (seed % 200),
+    rejected: 5 + (seed % 10),
+    open: 20 + (seed % 40),
+    closed: 150 + (seed % 200),
+  };
+}
+
+function buildLandingDashboard() {
+  const apps = NE_APP_CATALOG.map((row) => {
+    const metrics = demoMetricsFor(row.application_id);
+    return {
+      environment: 'production',
+      application_id: row.application_id,
+      application_name: row.application_name,
+      snapshot_at: new Date().toISOString(),
+      data_source: useDemo ? 'snapshot' : 'live',
+      metrics: {
+        total_users: 0,
+        sign_in_today: 0,
+        sign_in_rate_overall: 0,
+        sign_in_rate_today: 0,
+        open_tickets: Number(metrics.open ?? metrics.pending ?? 0),
+        closed_tickets: Number(metrics.closed ?? metrics.completed ?? 0),
+        rejected: Number(metrics.rejected ?? 0),
+        total_items: Number(metrics.total ?? 0),
+        opened_today: 0,
+        closed_today: 0,
+      },
+      metric_labels: DEFAULT_METRIC_LABELS,
+      embed_url: embedUrlForApp(row.application_id),
+    };
+  });
+  return {
+    environment: 'production',
+    applications: apps,
+    recent_sends: [],
+    generated_at: new Date().toISOString(),
+    refresh_mode: 'snapshot',
+    timezone: 'Asia/Kolkata',
+    warnings: useDemo ? ['ANALYTICS_DEMO — full NE app catalog'] : [],
+  };
+}
+
+function buildApplicationsList() {
+  return {
+    items: NE_APP_CATALOG.map((row) => ({
+      environment: 'production',
+      application_id: row.application_id,
+      application_name: row.application_name,
+      description: row.process_name,
+      is_current: true,
+      last_seen_at: new Date().toISOString(),
+      embed_url: embedUrlForApp(row.application_id),
+    })),
+    warning: useDemo ? 'Demo catalog — all Notification Engine apps' : undefined,
+  };
+}
+
+/** NE-compatible landing dashboard + applications list */
+app.get('/api/v1/dashboard', (req, res) => {
+  return res.json({ success: true, correlation_id: req.correlationId, data: buildLandingDashboard() });
+});
+app.post('/api/v1/dashboard/refresh', (req, res) => {
+  return res.json({
+    success: true,
+    correlation_id: req.correlationId,
+    data: { ...buildLandingDashboard(), refreshed_at: new Date().toISOString() },
+  });
+});
+app.get('/api/v1/applications', (req, res) => {
+  return res.json({ success: true, correlation_id: req.correlationId, data: buildApplicationsList() });
+});
+
+/** NE-compatible single application (Applications detail) */
+app.get('/api/v1/applications/:applicationId', (req, res) => {
+  const raw = String(req.params.applicationId || '').trim();
+  const applicationId = resolveAppId(raw);
+  const envQ = String(req.query.environment || '').toLowerCase();
+  const environment =
+    envQ === 'development' || envQ === 'dev'
+      ? 'development'
+      : raw.toLowerCase().startsWith('development-')
+        ? 'development'
+        : 'production';
+  const entry = catalogEntry(applicationId);
+  if (!entry) {
+    return res.status(404).json({
+      success: false,
+      correlation_id: req.correlationId,
+      error: { code: 'APP_NOT_FOUND', message: 'Unknown application' },
+    });
+  }
+  const dash = useDemo ? demoDashboard(applicationId) : null;
+  return res.json({
+    success: true,
+    correlation_id: req.correlationId,
+    data: {
+      item: {
+        environment,
+        application_id: entry.application_id,
+        application_name: dash?.application_name || entry.application_name,
+        is_current: true,
+        last_seen_at: new Date().toISOString(),
+        embed_url: embedUrlForApp(entry.application_id),
+        description: entry.process_name || 'Notification Engine application',
+      },
+    },
+  });
+});
+
+app.get('/api/v1/applications/:applicationId/processes', (req, res) => {
+  return res.json({
+    success: true,
+    correlation_id: req.correlationId,
+    data: { items: [], warning: 'Process list not required for CEO embed KPIs' },
   });
 });
 

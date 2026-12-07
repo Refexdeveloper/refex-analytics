@@ -6,6 +6,8 @@
  * Embed only changes chrome: sidebar, header, breadcrumbs, return_to navigation.
  */
 
+import { ceoViewPath, CEO_VIEWS } from '@/lib/ceoViews';
+
 export const EMBED_QUERY = 'embed';
 /** Refexone parent URL — browser Back returns here instead of Admin UI history. */
 export const RETURN_TO_QUERY = 'return_to';
@@ -244,6 +246,17 @@ export function buildAppOpenPath(opts: {
   if (opts.embed) {
     const returnTo = opts.fromSearch ? readEmbedReturnUrl(opts.fromSearch) : null;
     return buildEmbedAppPath(appId, tab, returnTo, opts.fromSearch);
+  }
+  // Analytics: Dashboard "Open" uses separate CEO short URLs when available.
+  const ceoView = CEO_VIEWS.find((v) => v.applicationId === appId);
+  if (ceoView) {
+    const path = ceoViewPath(ceoView.slug, tab === 'records' ? 'records' : 'dashboard');
+    const q = new URLSearchParams({
+      embed: '1',
+      mirror: '1',
+      tab: tab === 'records' ? 'records' : 'dashboard',
+    });
+    return `${path}?${q.toString()}`;
   }
   const env = String(opts.environment || 'production').toLowerCase() === 'production' ? 'production' : 'development';
   return `/applications/${env}-${appId}?tab=${tab}`;

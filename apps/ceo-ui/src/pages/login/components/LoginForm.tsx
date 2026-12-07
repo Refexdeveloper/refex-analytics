@@ -70,7 +70,7 @@ export default function LoginForm({
             </span>
           </motion.div>
           <h2 className="text-2xl xl:text-[26px] font-bold tracking-tight text-[#1E293B]">Welcome back</h2>
-          <p className="mt-1 text-sm text-[#64748B]">Sign in to your notification workspace</p>
+          <p className="mt-1 text-sm text-[#64748B]">Sign in to your analytics workspace</p>
         </div>
 
         <form onSubmit={onSubmit} className="space-y-3.5" noValidate>

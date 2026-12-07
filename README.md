@@ -5,8 +5,21 @@ Standalone repo for **analytics / CEO dashboards** on PostgreSQL **`kissflow_mir
 Notification Engine (mail, cron, schedule-runner) stays in the other repo.  
 Analytics owns **query params + dashboard logic** here.
 
-**HOLD — no git push / no remote / no Cloud Run / no Kissflow cutover until you explicitly approve.**  
-Local commits only. See [`docs/ANALYTICS_PROCESS.md`](docs/ANALYTICS_PROCESS.md).
+See [`docs/ANALYTICS_PROCESS.md`](docs/ANALYTICS_PROCESS.md). Git: `https://github.com/Refexdeveloper/refex-analytics`  
+**Cloud Run / Kissflow cutover: only after explicit approval.**
+
+## Login (same as Notification Engine)
+
+Open http://localhost:5179/ → redirects to **`/login`** (username + password).
+
+| Username / email | Password | Notes |
+|------------------|----------|--------|
+| `mohamedaasik.m@refex.co.in` | `Refex@2026` | Demo / bootstrap admin |
+| `aasik@refex.co.in` | `Aasik@2026` | Demo admin |
+| `analytics@refex.co.in` | `Analytics@2026` | Demo analytics role |
+
+After login: **Dashboard** and **Applications** (same shell as NE).  
+**CEO dashboards** picker: `/ceo` (sidebar link). Short embed URLs still work without login for Kissflow.
 
 ## CEO views & URLs (separate per app)
 
@@ -16,8 +29,6 @@ Local commits only. See [`docs/ANALYTICS_PROCESS.md`](docs/ANALYTICS_PROCESS.md)
 | Travel | http://localhost:5179/travel | …/travel/records |
 | Expense | http://localhost:5179/expense | …/expense/records |
 | Solar | http://localhost:5179/solar | …/solar/records |
-
-Index: http://localhost:5179/ — each card opens as its own view; URL stays on the short path.
 
 ## Run locally
 

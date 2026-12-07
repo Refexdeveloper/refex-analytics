@@ -14,6 +14,7 @@ import {
   Database,
   AtSign,
   Terminal,
+  PanelsTopLeft,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -26,8 +27,15 @@ export interface NavItem {
 
 /** Product nav: Dashboard → Applications → … */
 export const navigationItems: NavItem[] = [
-  { id: 'dashboard', label: 'Dashboard', hint: 'Metrics & recent sends', icon: LayoutDashboard, path: '/dashboard' },
-  { id: 'applications', label: 'Applications', hint: 'Connect Kissflow apps', icon: LayoutGrid, path: '/applications' },
+  { id: 'dashboard', label: 'Dashboard', hint: 'Executive overview · KPIs by app', icon: LayoutDashboard, path: '/dashboard' },
+  { id: 'applications', label: 'Applications', hint: 'Kissflow apps · open detail like NE', icon: LayoutGrid, path: '/applications' },
+  {
+    id: 'ceo',
+    label: 'CEO dashboards',
+    hint: 'Separate URLs · /techhelpdesk · /travel · /expense · /solar',
+    icon: PanelsTopLeft,
+    path: '/ceo',
+  },
   { id: 'database', label: 'Database', hint: 'Raw Cloud SQL rows by application', icon: Database, path: '/database' },
   { id: 'users', label: 'User management', hint: 'Users by app · Open / Closed / Rejected', icon: Users, path: '/users' },
   { id: 'access', label: 'Access', hint: 'Kissflow users · roles · groups inventory', icon: ShieldCheck, path: '/access' },
