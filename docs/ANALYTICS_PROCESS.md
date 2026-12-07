@@ -62,10 +62,12 @@ npm install && npm run dev
 - **Live:** Postgres with `kissflow_mirror` schema; unset `ANALYTICS_DEMO`
 - **Demo:** `ANALYTICS_DEMO=1` — fixtures for UI/process testing only
 
-## Approval gate (deploy)
+## Approval gate (git + deploy)
+
+**HOLD:** Do **not** `git push`, add a remote, or deploy Cloud Run until the owner explicitly says so.
 
 1. Finish code + local verify on all 4 CEO paths  
-2. Get explicit approval from owner  
-3. Then: remote git host → Cloud Run UI+API → cutover Kissflow CEO URLs  
+2. Get explicit approval from owner for **git remote / push**  
+3. Get explicit approval for **Cloud Run deploy** + Kissflow URL cutover  
 
-**Do not skip step 2.**
+**Do not skip steps 2–3.** Local commits only are fine.

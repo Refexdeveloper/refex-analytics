@@ -5,8 +5,8 @@ Standalone repo for **analytics / CEO dashboards** on PostgreSQL **`kissflow_mir
 Notification Engine (mail, cron, schedule-runner) stays in the other repo.  
 Analytics owns **query params + dashboard logic** here.
 
-**Deploy / Cloud Run / Kissflow URL cutover: only after explicit approval.**  
-See [`docs/ANALYTICS_PROCESS.md`](docs/ANALYTICS_PROCESS.md).
+**HOLD — no git push / no remote / no Cloud Run / no Kissflow cutover until you explicitly approve.**  
+Local commits only. See [`docs/ANALYTICS_PROCESS.md`](docs/ANALYTICS_PROCESS.md).
 
 ## CEO views & URLs (separate per app)
 
