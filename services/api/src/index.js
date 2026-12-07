@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const dashboardRouter = require('./routes/ceoDashboard');
 const authRouter = require('./routes/auth');
 const { isDatabaseConfigured } = require('./lib/db');
-const { demoDashboard, demoRecords } = require('./demoData');
+const { demoDashboard, demoRecords, demoProcesses } = require('./demoData');
 
 const PORT = Number(process.env.PORT || 8090);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -237,10 +237,49 @@ app.get('/api/v1/applications/:applicationId', (req, res) => {
 });
 
 app.get('/api/v1/applications/:applicationId/processes', (req, res) => {
+  const applicationId = resolveAppId(req.params.applicationId);
+  const items = demoProcesses(applicationId);
+  if (!catalogEntry(applicationId)) {
+    return res.status(404).json({
+      success: false,
+      correlation_id: req.correlationId,
+      error: { code: 'APP_NOT_FOUND', message: 'Unknown application' },
+    });
+  }
   return res.json({
     success: true,
     correlation_id: req.correlationId,
-    data: { items: [], warning: 'Process list not required for CEO embed KPIs' },
+    data: { items, count: items.length },
+  });
+});
+
+/** Soft stubs so Applications detail tabs match NE shell without mail/cron backends */
+app.get('/api/v1/applications/:applicationId/credentials-status', (req, res) => {
+  return res.json({
+    success: true,
+    correlation_id: req.correlationId,
+    data: { credentials_configured: false, note: 'Analytics host — credentials live on Notification Engine' },
+  });
+});
+app.get('/api/v1/applications/:applicationId/engagement', (req, res) => {
+  const applicationId = resolveAppId(req.params.applicationId);
+  const dash = demoDashboard(applicationId) || { metrics: { total: 0, pending: 0, completed: 0 } };
+  return res.json({
+    success: true,
+    correlation_id: req.correlationId,
+    data: {
+      application_id: applicationId,
+      metrics: dash.metrics,
+      demo: useDemo,
+      data_plane: 'kissflow_mirror',
+    },
+  });
+});
+app.get('/api/v1/applications/:applicationId/history', (req, res) => {
+  return res.json({
+    success: true,
+    correlation_id: req.correlationId,
+    data: { items: [], count: 0, warning: 'Sent history is owned by Notification Engine mail plane' },
   });
 });
 

@@ -126,6 +126,102 @@ const FIXTURES = {
       },
     ],
   },
+  Project_Management_Tracker_A00: {
+    ...baseDash({
+      application_id: 'Project_Management_Tracker_A00',
+      application_name: 'Project Management Tracker',
+      entities: [{ id: 'RIL', label: 'RIL', count: 640 }],
+    }),
+    metrics: { total: 640, pending: 88, completed: 520, rejected: 32, open: 88, closed: 520 },
+    by_process: [
+      {
+        process_id: 'Project_Sub_Task_A01',
+        process_name: 'Project Task',
+        process_label: 'Project Task',
+        total: 420,
+        pending: 60,
+        completed: 340,
+      },
+      {
+        process_id: 'Sub_Task_Process_A00',
+        process_name: 'Sub Task',
+        process_label: 'Sub Task',
+        total: 220,
+        pending: 28,
+        completed: 180,
+      },
+    ],
+  },
+  Lead_Trcaker_A00: {
+    ...baseDash({
+      application_id: 'Lead_Trcaker_A00',
+      application_name: 'Lead Tracker',
+      entities: [
+        { id: 'Refex', label: 'Refex', count: 910 },
+        { id: 'Venwind', label: 'Venwind', count: 210 },
+      ],
+    }),
+    metrics: { total: 1120, pending: 140, completed: 900, rejected: 80, open: 140, closed: 900 },
+    by_process: [
+      {
+        process_id: 'Lead_tracker_1_A00',
+        process_name: 'Lead Tracker Process',
+        process_label: 'Lead Tracker Process',
+        total: 910,
+        pending: 110,
+        completed: 740,
+      },
+      {
+        process_id: 'Vindview_Sales_Management_A00',
+        process_name: 'Vindview Sales',
+        process_label: 'Vindview Sales',
+        total: 210,
+        pending: 30,
+        completed: 160,
+      },
+    ],
+  },
+  Procurement_to_Pay_A00: {
+    ...baseDash({
+      application_id: 'Procurement_to_Pay_A00',
+      application_name: 'Procurement to Pay',
+      entities: [{ id: 'RIL_RMC', label: 'RIL RMC', count: 380 }],
+    }),
+    metrics: { total: 380, pending: 54, completed: 300, rejected: 26, open: 54, closed: 300 },
+    by_process: [
+      {
+        process_id: 'p2p_system',
+        process_name: 'Procurement to Pay',
+        process_label: 'Procurement to Pay',
+        total: 380,
+        pending: 54,
+        completed: 300,
+      },
+    ],
+  },
+};
+
+/** Process catalog for Applications detail (same as NE REFEX_APP_CATALOG). */
+const PROCESS_CATALOG = {
+  Project_Management_Tracker_A00: [
+    { process_id: 'Project_Sub_Task_A01', process_name: 'Project Task' },
+    { process_id: 'Sub_Task_Process_A00', process_name: 'Sub Task' },
+  ],
+  Lead_Trcaker_A00: [
+    { process_id: 'Lead_tracker_1_A00', process_name: 'Lead Tracker Process' },
+    { process_id: 'Vindview_Sales_Management_A00', process_name: 'Vindview Sales' },
+  ],
+  Solar_Site_Expense_Governance_Syst_A00: [
+    { process_id: 'Technician_Reimbursement__YTLM', process_name: 'Reinvestment Request' },
+  ],
+  IT_Service_Management_A00: [
+    { process_id: 'Live_IT_Service_Request_A00', process_name: 'Live IT Service Request' },
+  ],
+  Expense_and_Travel_Management_A00: [
+    { process_id: 'Travel_Management_A02', process_name: 'Travel Management' },
+  ],
+  Procurement_to_Pay_A00: [{ process_id: 'p2p_system', process_name: 'Procurement to Pay' }],
+  EMS_001_A00: [{ process_id: 'Travel_Expense_A00', process_name: 'Expense Request' }],
 };
 
 function normalizeId(id) {
@@ -137,6 +233,19 @@ function demoDashboard(applicationId) {
   const base = FIXTURES[id];
   if (!base) return null;
   return { ...base, generated_at: new Date().toISOString() };
+}
+
+function demoProcesses(applicationId) {
+  const id = normalizeId(applicationId);
+  const rows = PROCESS_CATALOG[id] || [];
+  return rows.map((row, index) => ({
+    environment: 'production',
+    application_id: id,
+    process_id: row.process_id,
+    process_name: row.process_name,
+    is_current: true,
+    sort_order: index,
+  }));
 }
 
 function demoRecords(applicationId) {
@@ -174,4 +283,4 @@ function demoRecords(applicationId) {
   };
 }
 
-module.exports = { demoDashboard, demoRecords, FIXTURES };
+module.exports = { demoDashboard, demoRecords, demoProcesses, FIXTURES, PROCESS_CATALOG };
