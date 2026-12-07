@@ -258,7 +258,6 @@ function demoRecords(applicationId) {
       request_id: `REQ-2026-${1000 + i}`,
       item_id: `Item_${1000 + i}`,
       status: i % 3 === 0 ? 'Pending' : 'Completed',
-      Status: i % 3 === 0 ? 'Pending' : 'Completed',
       assignee: i % 2 === 0 ? 'Demo Agent' : 'Support Desk',
       assigned_to: i % 2 === 0 ? 'Demo Agent' : 'Support Desk',
       requester: 'demo.user@refex.co.in',
