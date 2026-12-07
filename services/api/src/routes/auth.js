@@ -10,7 +10,7 @@ const { ok, fail } = require('../lib/envelope');
 const { resolveSession } = require('../lib/session');
 const { verifyPassword } = require('../lib/password');
 const { signPlatformToken, verifyPlatformToken, extractBearerToken } = require('../lib/platformToken');
-const { isDatabaseConfigured } = require('../lib/db');
+const { isDatabaseConfigured, initDatabase } = require('../lib/db');
 const {
   ensureBootstrapAdmin,
   ensureAasikAdmin,
@@ -148,6 +148,7 @@ router.post('/login', async (req, res) => {
       return ok(res, req.correlationId, loginPayload(demo));
     }
 
+    await initDatabase();
     await ensureBootstrapAdmin();
     await ensureAasikAdmin();
     await ensureRefexAnalyticsUser();

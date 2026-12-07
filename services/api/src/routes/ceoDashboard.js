@@ -43,14 +43,26 @@ function resolveCeoApp(param) {
   return normalizeRouteApplicationId(param);
 }
 
+function resolvePublicCeoHost() {
+  const raw = String(
+    process.env.CEO_DASHBOARD_HOST
+      || process.env.PUBLIC_CEO_HOST
+      || process.env.VITE_CEO_HOST
+      || '',
+  ).trim().replace(/\/+$/, '');
+  return raw || 'https://<analytics-ceo-host>';
+}
+
 router.get('/ceo-apps', (_req, res) => {
+  const host = resolvePublicCeoHost();
   return ok(res, _req.correlationId, {
     apps: Object.entries(CEO_APPS).map(([slug, application_id]) => ({
       slug,
       application_id,
       path: `/${slug}`,
-      deploy_path_hint: `https://<analytics-ceo-host>/${slug}`,
+      deploy_path_hint: `${host}/${slug}`,
     })),
+    ceo_host: host,
     data_source: 'kissflow_mirror',
   });
 });

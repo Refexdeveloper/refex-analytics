@@ -1,24 +1,51 @@
 import { describe, expect, it } from 'vitest';
-import { kissflowCeoDashboardUrl } from './ceoDashboardUrls';
+import {
+  kissflowCeoDashboardUrl,
+  listCeoDashboardUrls,
+  normalizeCeoHost,
+  resolveCeoDashboardHost,
+} from './ceoDashboardUrls';
 
-describe('kissflowCeoDashboardUrl', () => {
-  it('returns the hosted CEO URL for the four Kissflow dashboards', () => {
-    expect(kissflowCeoDashboardUrl('IT_Service_Management_A00')).toBe(
-      'https://refex-ceo-dashboards-dhwffeu7pq-el.a.run.app/techhelpdesk',
+describe('ceoDashboardUrls host config', () => {
+  it('normalizes trailing slashes on configured hosts', () => {
+    expect(normalizeCeoHost('https://analytics.example.com/')).toBe('https://analytics.example.com');
+    expect(normalizeCeoHost('  https://a.run.app  ')).toBe('https://a.run.app');
+  });
+
+  it('uses an explicit host override for Kissflow CEO help-text links', () => {
+    const host = 'https://refex-analytics-ui.example.run.app';
+    expect(kissflowCeoDashboardUrl('IT_Service_Management_A00', host)).toBe(
+      `${host}/techhelpdesk`,
     );
-    expect(kissflowCeoDashboardUrl('production-Expense_and_Travel_Management_A00')).toBe(
-      'https://refex-ceo-dashboards-dhwffeu7pq-el.a.run.app/travel',
+    expect(kissflowCeoDashboardUrl('production-Expense_and_Travel_Management_A00', host)).toBe(
+      `${host}/travel`,
     );
-    expect(kissflowCeoDashboardUrl('EMS_001_A00')).toBe(
-      'https://refex-ceo-dashboards-dhwffeu7pq-el.a.run.app/expense',
-    );
-    expect(kissflowCeoDashboardUrl('Solar_Site_Expense_Governance_Syst_A00')).toBe(
-      'https://refex-ceo-dashboards-dhwffeu7pq-el.a.run.app/solar',
+    expect(kissflowCeoDashboardUrl('EMS_001_A00', host)).toBe(`${host}/expense`);
+    expect(kissflowCeoDashboardUrl('Solar_Site_Expense_Governance_Syst_A00', host)).toBe(
+      `${host}/solar`,
     );
   });
 
+  it('rebuilds help-text link list when the configured URL changes', () => {
+    const local = listCeoDashboardUrls('http://localhost:5179');
+    expect(local[0].url).toBe('http://localhost:5179/techhelpdesk');
+    expect(local[0].recordsUrl).toBe('http://localhost:5179/techhelpdesk/records');
+
+    const deployed = listCeoDashboardUrls('https://ceo.refex-analytics.example');
+    expect(deployed.map((row) => row.url)).toEqual([
+      'https://ceo.refex-analytics.example/techhelpdesk',
+      'https://ceo.refex-analytics.example/travel',
+      'https://ceo.refex-analytics.example/expense',
+      'https://ceo.refex-analytics.example/solar',
+    ]);
+  });
+
   it('leaves other applications without a CEO component URL', () => {
-    expect(kissflowCeoDashboardUrl('Lead_Trcaker_A00')).toBe('');
-    expect(kissflowCeoDashboardUrl('Project_Management_Tracker_A00')).toBe('');
+    expect(kissflowCeoDashboardUrl('Lead_Trcaker_A00', 'https://x.example')).toBe('');
+    expect(kissflowCeoDashboardUrl('Project_Management_Tracker_A00', 'https://x.example')).toBe('');
+  });
+
+  it('falls back to a resolvable host when no override is passed', () => {
+    expect(resolveCeoDashboardHost('')).toMatch(/^https?:\/\//);
   });
 });

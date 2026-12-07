@@ -423,7 +423,7 @@ export default function DatabasePage() {
               </div>
               <div className="min-w-0">
                 <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-slate-400">
-                  Cloud SQL · master-diorama-489103-u2
+                  Postgres · kissflow_mirror
                 </p>
                 <h1 className="truncate font-mono text-lg font-semibold text-white">
                   engagement_reporting.item

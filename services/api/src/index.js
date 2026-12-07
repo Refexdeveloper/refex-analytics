@@ -97,6 +97,16 @@ app.use((req, res, next) => {
   next();
 });
 
+function resolvePublicCeoHost() {
+  const raw = String(
+    process.env.CEO_DASHBOARD_HOST
+      || process.env.PUBLIC_CEO_HOST
+      || process.env.VITE_CEO_HOST
+      || '',
+  ).trim().replace(/\/+$/, '');
+  return raw || null;
+}
+
 app.get('/healthz', (_req, res) => {
   res.json({
     ok: true,
@@ -104,6 +114,27 @@ app.get('/healthz', (_req, res) => {
     mirror_only: true,
     database_configured: isDatabaseConfigured(),
     demo_mode: useDemo,
+    ceo_host: resolvePublicCeoHost(),
+  });
+});
+
+/** Public CEO host for UI help-text links (updates when CEO_DASHBOARD_HOST is set). */
+app.get('/api/v1/config/ceo-host', (_req, res) => {
+  const ceoHost = resolvePublicCeoHost();
+  return res.json({
+    success: true,
+    correlation_id: _req.correlationId,
+    data: {
+      ceo_host: ceoHost,
+      public_ceo_host: ceoHost,
+      source: ceoHost
+        ? (process.env.CEO_DASHBOARD_HOST ? 'CEO_DASHBOARD_HOST'
+          : process.env.PUBLIC_CEO_HOST ? 'PUBLIC_CEO_HOST'
+            : 'VITE_CEO_HOST')
+        : 'unset',
+      paths: Object.keys(CEO_SLUGS).map((slug) => `/${slug}`),
+      help: 'Set CEO_DASHBOARD_HOST (API) and VITE_CEO_HOST (UI build) to your analytics Cloud Run URL so CEO help-text links match.',
+    },
   });
 });
 
@@ -287,6 +318,7 @@ if (useDemo) {
   console.warn('[analytics-api] DEMO MODE — set DATABASE_URL/PGPASSWORD for live kissflow_mirror');
 
   app.get('/api/v1/dashboard/ceo-apps', (req, res) => {
+    const host = resolvePublicCeoHost() || 'https://<analytics-ceo-host>';
     res.json({
       success: true,
       correlation_id: req.correlationId,
@@ -295,7 +327,9 @@ if (useDemo) {
           slug,
           application_id,
           path: `/${slug}`,
+          deploy_path_hint: `${host}/${slug}`,
         })),
+        ceo_host: host,
         data_source: 'kissflow_mirror_demo',
       },
     });

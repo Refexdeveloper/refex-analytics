@@ -36,7 +36,7 @@ export const navigationItems: NavItem[] = [
     icon: PanelsTopLeft,
     path: '/ceo',
   },
-  { id: 'database', label: 'Database', hint: 'Raw Cloud SQL rows by application', icon: Database, path: '/database' },
+  { id: 'database', label: 'Database', hint: 'Raw Postgres kissflow_mirror rows by application', icon: Database, path: '/database' },
   { id: 'users', label: 'User management', hint: 'Users by app · Open / Closed / Rejected', icon: Users, path: '/users' },
   { id: 'access', label: 'Access', hint: 'Kissflow users · roles · groups inventory', icon: ShieldCheck, path: '/access' },
   { id: 'platform-users', label: 'Platform users', hint: 'Portal access & roles', icon: Shield, path: '/platform-users' },

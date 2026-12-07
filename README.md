@@ -14,13 +14,18 @@ Open http://localhost:5179/ → redirects to **`/login`** (username + password).
 
 | Username / email | Password | Notes |
 |------------------|----------|--------|
-| `refex_analytics` | `Welcome@2026` | Primary analytics login |
+| `refex_analytics` | `Welcome@2026` | Primary analytics login (demo + live DB bootstrap) |
 | `mohamedaasik.m@refex.co.in` | `Refex@2026` | Demo / bootstrap admin |
 | `aasik@refex.co.in` | `Aasik@2026` | Demo admin |
 | `analytics@refex.co.in` | `Analytics@2026` | Demo analytics role |
 
 After login: **Dashboard** and **Applications** (same shell as NE).  
 **CEO dashboards** picker: `/ceo` (sidebar link). Short embed URLs still work without login for Kissflow.
+
+CEO help-text links follow the configured host:
+- UI: `VITE_CEO_HOST=https://your-analytics-ui.run.app`
+- API: `CEO_DASHBOARD_HOST=https://your-analytics-ui.run.app`
+- If unset, links use the current browser origin (local → `http://localhost:5179`).
 
 ## CEO views & URLs (separate per app)
 
