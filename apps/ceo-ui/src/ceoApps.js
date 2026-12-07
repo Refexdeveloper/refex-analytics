@@ -30,5 +30,5 @@ export function findCeoApp(slug) {
   return CEO_APPS.find((a) => a.slug === slug) || null;
 }
 
-/** After Cloud Run deploy, point Kissflow CEO components here */
-export const DEPLOY_HOST_HINT = 'https://refex-analytics-ceo-<region>.a.run.app';
+/** Placeholder only — do not cut over Kissflow until deploy is approved */
+export const DEPLOY_HOST_HINT = 'https://<pending-approval-analytics-host>';

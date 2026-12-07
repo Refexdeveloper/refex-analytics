@@ -3,9 +3,12 @@
 Standalone repo for **analytics / CEO dashboards** on PostgreSQL **`kissflow_mirror`**.
 
 Notification Engine (mail, cron, schedule-runner) stays in the other repo.  
-Analytics owns **query params + dashboard logic** here; deploy from this repo updates CEO URLs.
+Analytics owns **query params + dashboard logic** here.
 
-## CEO URLs (local)
+**Deploy / Cloud Run / Kissflow URL cutover: only after explicit approval.**  
+See [`docs/ANALYTICS_PROCESS.md`](docs/ANALYTICS_PROCESS.md).
+
+## CEO paths (local)
 
 | Dashboard | Path |
 |-----------|------|
@@ -14,15 +17,12 @@ Analytics owns **query params + dashboard logic** here; deploy from this repo up
 | Expense | http://localhost:5179/expense |
 | Solar | http://localhost:5179/solar |
 
-Query params (analytics-owned): `period`, `entity`, `process_id`, `date_from`, `date_to`, …
+Query params (analytics-owned): `period`, `entity`, `process_id`, `date_from`, `date_to`
 
 ## Run locally
 
 ```bash
-# API (port 8090)
 cd services/api && npm install && npm run dev
-
-# UI (port 5179) — proxies /api → 8090
 cd apps/ceo-ui && npm install && npm run dev
 ```
 
@@ -30,22 +30,12 @@ cd apps/ceo-ui && npm install && npm run dev
 
 | Mode | When | How |
 |------|------|-----|
-| **Live mirror** | `DATABASE_URL` or `PGPASSWORD` set to Cloud SQL / Postgres with `kissflow_mirror` | Unset `ANALYTICS_DEMO` |
-| **Demo** (local showcase) | No DB password in env | `ANALYTICS_DEMO=1` — fixtures so UI/URLs work offline |
-
-Analytics team edits query params in `apps/ceo-ui` + mirror SQL in `services/api` — not in the notification repo.
-
-## Deploy URLs (target)
-
-After Cloud Run deploy of the CEO UI (+ API):
-
-- `https://refex-analytics-ceo-<hash>-el.a.run.app/techhelpdesk`
-- `…/travel` · `…/expense` · `…/solar`
-
-Point Kissflow CEO components at those paths.
+| **Live mirror** | `DATABASE_URL` or `PGPASSWORD` set | Unset `ANALYTICS_DEMO` |
+| **Demo** | No DB password / UI-only | `ANALYTICS_DEMO=1` |
 
 ## Layout
 
-- `apps/ceo-ui` — CEO embed UI
-- `services/api` — mirror-only dashboard/records API (`preferMirror: true`)
-- No mail / cron / schedule-runner in this repo
+- `apps/ceo-ui` — CEO UI + query params
+- `services/api` — mirror-only dashboard/records API
+- `docs/ANALYTICS_PROCESS.md` — team handoff + approval gate
+- **No** mail / cron / schedule-runner

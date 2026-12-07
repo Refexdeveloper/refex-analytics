@@ -19,6 +19,8 @@ export default function CeoDashboard({ app }) {
   const period = searchParams.get('period') || 'mtd';
   const entity = searchParams.get('entity') || '';
   const processId = searchParams.get('process_id') || '';
+  const dateFrom = searchParams.get('date_from') || '';
+  const dateTo = searchParams.get('date_to') || '';
 
   const [dash, setDash] = useState(null);
   const [records, setRecords] = useState(null);
@@ -30,8 +32,10 @@ export default function CeoDashboard({ app }) {
       period: period === 'all' ? '' : period,
       entity: entity || undefined,
       process_id: processId || undefined,
+      date_from: dateFrom || undefined,
+      date_to: dateTo || undefined,
     }),
-    [period, entity, processId],
+    [period, entity, processId, dateFrom, dateTo],
   );
 
   const load = useCallback(async () => {
@@ -120,6 +124,14 @@ export default function CeoDashboard({ app }) {
                 </option>
               ))}
             </select>
+          </label>
+          <label>
+            From
+            <input type="date" value={dateFrom} onChange={(e) => updateFilter('date_from', e.target.value)} />
+          </label>
+          <label>
+            To
+            <input type="date" value={dateTo} onChange={(e) => updateFilter('date_to', e.target.value)} />
           </label>
           <button type="button" onClick={() => void load()}>
             Refresh
