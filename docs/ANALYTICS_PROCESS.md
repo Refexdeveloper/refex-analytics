@@ -26,12 +26,10 @@ Until then, use local URLs only (`http://localhost:5179/<slug>`).
 
 ## Where to change what
 
-1. **URL query params / filters** → `apps/ceo-ui/src/CeoDashboard.jsx`, `apps/ceo-ui/src/api.js`  
-   Supported: `period`, `entity`, `process_id`, `date_from`, `date_to`
-2. **CEO catalog / paths** → `apps/ceo-ui/src/ceoApps.js`
-3. **API mirror read + query wiring** → `services/api/src/routes/ceoDashboard.js`  
-   Always `preferMirror: true` (no live Kissflow refresh).
-4. **KPI / records SQL helpers** → `services/api/src/lib/appDashboard.js`, `appRecords.js`, `mirrorStore.js`
+1. **CEO UI (same as NE embed)** → `apps/ceo-ui/src` is the Admin UI embed stack (`AppDashboardTab`, KPI cards, Filters, Records, MIS, Adoption, etc.). Do not redesign; change filters/query behaviour in the same places as notification Admin UI.
+2. **CEO paths** → `apps/ceo-ui/src/router/config.tsx` (`/techhelpdesk` → embed application detail).
+3. **API mirror read** → `services/api/src/routes/ceoDashboard.js` (`preferMirror: true`).
+4. **KPI / records SQL helpers** → `services/api/src/lib/appDashboard.js`, `appRecords.js`, `mirrorStore.js`.
 
 ## Local run
 
