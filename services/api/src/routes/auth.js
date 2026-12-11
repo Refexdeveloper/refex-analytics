@@ -31,6 +31,7 @@ const DEMO_USERS = [
   {
     id: 'demo-admin',
     email: 'mohamedaasik.m@refex.co.in',
+    username: 'admin',
     display_name: 'Mohamed Asaik',
     role: 'ADMIN',
     password: process.env.PLATFORM_BOOTSTRAP_PASSWORD || 'Refex@2026',
@@ -38,6 +39,7 @@ const DEMO_USERS = [
   {
     id: 'demo-aasik',
     email: 'aasik@refex.co.in',
+    username: 'aasik',
     display_name: 'Aasik',
     role: 'ADMIN',
     password: 'Aasik@2026',

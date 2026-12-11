@@ -82,15 +82,18 @@ const BACKEND_ONLY_NAV_IDS = new Set(['schedules', 'cron-control']);
 
 /**
  * Analytics product sidebar — same primary NE sections (Dashboard + Applications)
- * plus CEO dashboards with separate short URLs.
+ * plus CEO dashboards for ADMIN and ANALYTICS (refex_analytics) roles.
  */
-const ANALYTICS_NAV_IDS = new Set(['dashboard', 'applications', 'ceo']);
+const ANALYTICS_NAV_IDS = new Set(['dashboard', 'applications']);
+const CEO_NAV_ROLES = new Set(['ADMIN', 'ANALYTICS']);
 
 const ANALYTICS_APP_TAB_IDS = new Set<AppDetailTabId>(['dashboard', 'records', 'engagement', 'history']);
 
 export function sidebarNavigationItems(role?: string): NavItem[] {
-  void role;
-  return navigationItems.filter((item) => ANALYTICS_NAV_IDS.has(item.id));
+  const upper = String(role || '').toUpperCase();
+  const ids = new Set(ANALYTICS_NAV_IDS);
+  if (CEO_NAV_ROLES.has(upper)) ids.add('ceo');
+  return navigationItems.filter((item) => ids.has(item.id));
 }
 
 export function applicationDetailTabsForRole(role?: string, applicationId?: string, embed?: boolean): AppDetailTab[] {
