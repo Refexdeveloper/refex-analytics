@@ -11,15 +11,19 @@ import {
   travelDeadlineSlaDisplay,
 } from '@/lib/travelRecordDisplay';
 import { travelAirSlaDisplay } from '@/lib/travelAirSla';
+import { WorkflowStatusHeading } from '@/components/feature/WorkflowStepClock';
+import { WorkflowTrail } from '@/components/feature/WorkflowTrail';
+import { presentWorkflowTrail, workflowRequestClock, type WorkflowTrailEvent } from '@/lib/workflowTimeline';
 import {
   buildTravelWorkflow,
   kissflowTravelProcessId,
   travelWorkflowHeadline,
-  type TravelWorkflowStep,
+  type TravelWorkflowApiStep,
 } from '@/lib/travelWorkflow';
 
 type ApiWorkflow = {
-  workflow?: Array<{ name?: string; assignee?: string; status?: string; state?: string }>;
+  workflow?: TravelWorkflowApiStep[];
+  events?: WorkflowTrailEvent[];
 };
 
 type Props = {
@@ -49,6 +53,7 @@ function detailFields(row: AppRecordRow): Array<{ label: string; value: string; 
   return [
     { label: expense ? 'Expense ID' : 'Request ID', value: requestNo },
     { label: 'Request date', value: displayWhen(String(row.created_at || row.expense_date || '')) },
+    { label: 'Aging', value: workflowRequestClock(row).aging || '—' },
     { label: 'Requestor', value: fieldValue(row.requested_by) },
     expense
       ? { label: 'Expense type', value: fieldValue(row.expense_type) }
@@ -60,18 +65,9 @@ function detailFields(row: AppRecordRow): Array<{ label: string; value: string; 
   ];
 }
 
-function stepTone(step: TravelWorkflowStep): { dot: string; text: string } {
-  if (step.state === 'done') {
-    return { dot: 'border-[#14B8A6] bg-[#14B8A6]', text: 'text-[#0F766E]' };
-  }
-  if (step.state === 'current') {
-    return { dot: 'border-[#14B8A6] bg-white ring-4 ring-[#CCFBF1]', text: 'text-[#0F766E]' };
-  }
-  return { dot: 'border-slate-300 bg-white', text: 'text-slate-400' };
-}
-
 export default function TravelWorkflowDialog({ row, onClose }: Props) {
   const [apiSteps, setApiSteps] = useState<ApiWorkflow['workflow'] | null>(null);
+  const [events, setEvents] = useState<WorkflowTrailEvent[] | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -81,6 +77,7 @@ export default function TravelWorkflowDialog({ row, onClose }: Props) {
     let cancelled = false;
     setLoading(true);
     setApiSteps(null);
+    setEvents(null);
     const params = new URLSearchParams({ environment: 'production' });
     const processId = kissflowTravelProcessId(row);
     if (processId) params.set('process_id', processId);
@@ -91,6 +88,7 @@ export default function TravelWorkflowDialog({ row, onClose }: Props) {
     ).then((res) => {
       if (cancelled) return;
       setApiSteps(res.ok && res.data?.workflow?.length ? res.data.workflow : null);
+      setEvents(res.ok && res.data?.events?.length ? res.data.events : null);
       setLoading(false);
     });
     return () => {
@@ -108,7 +106,9 @@ export default function TravelWorkflowDialog({ row, onClose }: Props) {
   }, [row, onClose]);
 
   const steps = useMemo(() => (row ? buildTravelWorkflow(row, apiSteps) : []), [row, apiSteps]);
+  const trail = useMemo(() => presentWorkflowTrail(apiSteps, events, steps, row), [apiSteps, events, steps, row]);
   const headline = row ? travelWorkflowHeadline(row, steps) : '';
+  const clock = row ? workflowRequestClock(row) : { opened: '', closed: '', aging: '' };
 
   if (!row) return null;
 
@@ -135,32 +135,20 @@ export default function TravelWorkflowDialog({ row, onClose }: Props) {
         </div>
 
         <div className="px-5 py-5">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <h3 className="text-sm font-semibold text-slate-800">Workflow status</h3>
-            <span className={`text-sm font-semibold ${/rejected|withdrawn/i.test(headline) ? 'text-rose-600' : 'text-[#0F766E]'}`}>{headline}</span>
-          </div>
+          <WorkflowStatusHeading
+            opened={clock.opened}
+            closed={clock.closed}
+            aging={clock.aging}
+            headline={headline}
+            headlineClassName={/rejected|withdrawn/i.test(headline) ? 'text-rose-600' : 'text-[#0F766E]'}
+          />
           {loading ? (
             <div className="flex items-center gap-2 py-6 text-sm text-slate-500">
               <Loader2 className="h-4 w-4 animate-spin text-[#0F766E]" />
               Loading workflow…
             </div>
           ) : (
-            <div className="overflow-x-auto pb-2">
-              <div className="relative flex min-w-max gap-1 px-2">
-                <div className="absolute left-8 right-8 top-[7px] h-px bg-slate-200" />
-                {steps.map((step) => {
-                  const tone = stepTone(step);
-                  return (
-                    <div key={step.name} className="relative z-10 flex w-[9.5rem] shrink-0 flex-col items-center text-center">
-                      <span className={`h-3.5 w-3.5 rounded-full border-2 ${tone.dot}`} />
-                      <p className="mt-3 text-xs font-semibold leading-snug text-slate-800">{step.name}</p>
-                      {step.assignee ? <p className="mt-1 text-[11px] leading-snug text-slate-500">{step.assignee}</p> : null}
-                      <p className={`mt-1 text-[11px] font-medium ${tone.text}`}>{step.status}</p>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+            <WorkflowTrail steps={trail} />
           )}
 
           <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">

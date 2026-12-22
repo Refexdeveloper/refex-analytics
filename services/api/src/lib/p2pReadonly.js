@@ -6,7 +6,7 @@
  * HARD RULES (never relax without an explicit product decision):
  * - Never use the p2p_app application user.
  * - Never run INSERT / UPDATE / DELETE / ALTER / DROP / CREATE / TRUNCATE / GRANT.
- * - Connect via standard MySQL host (P2P_DB_HOST); credentials only via env / Secret Manager.
+ * - Prefer Cloud SQL Auth Proxy / Connector; credentials only via env / Secret Manager.
  * - Do not build a mirror unless reporting load starts stressing production.
  */
 
@@ -44,7 +44,7 @@ function isP2pConfigured() {
   return Boolean(
     process.env.P2P_DB_USER
       && process.env.P2P_DB_PASSWORD
-      && process.env.P2P_DB_HOST,
+      && (process.env.P2P_INSTANCE_CONNECTION_NAME || process.env.P2P_DB_HOST),
   );
 }
 
@@ -52,6 +52,8 @@ function p2pConfig() {
   const user = process.env.P2P_DB_USER;
   assertReadOnlyUser(user);
   return {
+    instanceConnectionName:
+      process.env.P2P_INSTANCE_CONNECTION_NAME || 'master-diorama-489103-u2:asia-south1:p2p-mysql',
     host: process.env.P2P_DB_HOST || '127.0.0.1',
     port: Number(process.env.P2P_DB_PORT || 3306),
     database: process.env.P2P_DB_NAME || 'p2p_system',
@@ -81,6 +83,25 @@ async function getP2pPool() {
     }
     const cfg = p2pConfig();
     assertReadOnlyUser(cfg.user);
+
+    // Prefer Cloud SQL Node Connector when instance name is set and host is not forced.
+    if (cfg.instanceConnectionName && !process.env.P2P_DB_HOST) {
+      const { Connector } = require('@google-cloud/cloud-sql-connector');
+      const connector = new Connector();
+      const clientOpts = await connector.getOptions({
+        instanceConnectionName: cfg.instanceConnectionName,
+        ipType: 'PUBLIC',
+      });
+      return mysql.createPool({
+        ...clientOpts,
+        user: cfg.user,
+        password: cfg.password,
+        database: cfg.database,
+        waitForConnections: true,
+        connectionLimit: 4,
+        enableKeepAlive: true,
+      });
+    }
 
     return mysql.createPool({
       host: cfg.host,

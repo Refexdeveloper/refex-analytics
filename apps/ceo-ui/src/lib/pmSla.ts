@@ -244,21 +244,29 @@ export function countPmTaskSlaBreached(rows: AppRecordRow[], nowMs: number = Dat
   return countPmSla(rows, { nowMs }).tasks.breached_total;
 }
 
+function breachedDaysLabel(days: number): string {
+  if (!Number.isFinite(days) || days <= 0) return 'Breached · today';
+  return `Breached · ${days} ${days === 1 ? 'day' : 'days'}`;
+}
+
 export function pmSlaDisplay(row: AppRecordRow, nowMs: number = Date.now()): {
   primary: string;
   sub: string | null;
   state: PmSlaState;
 } {
   const cls = classifyPmSla(row, nowMs);
+  if (cls.reason === 'open_past' && cls.dueYmd) {
+    const days = ymdDiffDays(istYmd(nowMs), cls.dueYmd);
+    return { primary: breachedDaysLabel(days), sub: null, state: cls.state };
+  }
   return { primary: cls.label, sub: null, state: cls.state };
 }
 
-/** Column filter match for PM SLA dropdown (Breached / Due today / On track / …). */
 export function pmSlaFilterMatches(row: AppRecordRow, wanted: string, nowMs: number = Date.now()): boolean {
-  const filter = String(wanted || '').trim();
-  if (!filter || filter.toLowerCase() === 'all') return true;
-  const label = pmSlaDisplay(row, nowMs).primary || '';
-  return label.trim().toLowerCase() === filter.toLowerCase();
+  if (!wanted || wanted === 'all') return true;
+  const display = pmSlaDisplay(row, nowMs);
+  if (wanted === 'Breached' || wanted.startsWith('Breached')) return display.state === 'breached' || display.state === 'late';
+  return (display.primary || '') === wanted;
 }
 
 export function pmSlaTone(state: PmSlaState): string {

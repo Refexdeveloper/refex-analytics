@@ -6,13 +6,20 @@ import {
   countTodayActivity,
   countPmPortfolio,
   ensureFilterOption,
+  emsCompanyOptionsFromRecords,
+  emsEntityOptionsFromRecords,
   filterAppRecords,
+  leadWebsiteMatchesEntity,
+  leadEntityCounts,
+  leadUsersOnRecords,
+  userMatchesEmsCompanyKey,
   websiteCountsFromRecords,
   mergeRosterWithTicketCounts,
   mergeUserFilterOptions,
   misEligibleUsers,
   pmRowMatchesPack,
   unionRosterWithTicketUsers,
+  uniqueUsersForFilter,
   recordMatchesAssigned,
   stampAppUsersWithCompanyFromRecords,
   stampRecordsWithAssigneeCompany,
@@ -21,6 +28,11 @@ import {
   buildRefexCompanyOptions,
   companyIdFromLabel,
   recordMatchesCompany,
+  travelUserInCompanyScope,
+  travelCompanyMatchesEntity,
+  itsmCompaniesForEntity,
+  travelEntityCompanyCatalog,
+  userMatchesClaimCompanies,
   userMatchesCompanyFilter,
 } from './refexCompanies';
 import { isPlaceholderPersonName, normalizeItsmPersonLabel, personLabelMatches, uniquePersonLabels } from './personName';
@@ -77,6 +89,26 @@ describe('countPmPortfolio', () => {
       .toEqual(['4']);
     expect(rows.filter((r) => pmRowMatchesPack(r, { key: 'subtasks', metric: 'closed' }, state)).map((r) => r.id))
       .toEqual(['5']);
+  });
+
+  it('matches overdue projects, at-risk tasks, and breached sub-tasks', () => {
+    const now = Date.parse('2026-12-08T06:30:00Z');
+    const rows: AppRecordRow[] = [
+      { id: '1', process_id: 'Project_Sub_Task_A01', project_id: 'P1', status: 'open', expected_at: '2026-12-01T00:00:00Z' },
+      { id: '2', process_id: 'Project_Sub_Task_A01', project_id: 'P1', status: 'closed', expected_at: '2026-12-01T00:00:00Z' },
+      { id: '3', process_id: 'Project_Sub_Task_A01', project_id: 'P2', status: 'open', expected_at: '2026-12-10T00:00:00Z' },
+      { id: '4', process_id: 'Sub_Task_Process_A00', status: 'open', expected_at: '2026-12-01T00:00:00Z' },
+    ];
+    const state = buildPmProjectState(rows);
+    const opts = { nowMs: now };
+    expect(rows.filter((r) => pmRowMatchesPack(r, { key: 'projects', metric: 'projects_overdue' }, state, opts)).map((r) => r.id))
+      .toEqual(['1']);
+    expect(rows.filter((r) => pmRowMatchesPack(r, { key: 'tasks', metric: 'at_risk' }, state, opts)).map((r) => r.id))
+      .toEqual(['3']);
+    expect(rows.filter((r) => pmRowMatchesPack(r, { key: 'subtasks', metric: 'sla_breached' }, state, opts)).map((r) => r.id))
+      .toEqual(['4']);
+    expect(rows.filter((r) => pmRowMatchesPack(r, { key: 'tasks', metric: 'sla_breached' }, state, opts)).map((r) => r.id))
+      .toEqual(['1']);
   });
 });
 
@@ -580,6 +612,21 @@ describe('ITSM company filter', () => {
     expect(stamped[0].company_key).toBe('refex-industries-limited');
   });
 
+  it('stamps a Procure to Pay requester with the legal company stored on the entity', () => {
+    const stamped = stampAppUsersWithCompanyFromRecords(
+      [{ user_id: '1', user_name: 'Ada', total: 0, open: 0, closed: 0, rejected: 0 }],
+      [{
+        id: 'PR-1',
+        request_id: 'PR-1',
+        requested_by: 'Ada',
+        entity: 'Refex Industries Limited',
+        entity_key: '2',
+        status: 'open',
+      }],
+    );
+    expect(stamped[0].company).toBe('Refex Industries Limited');
+  });
+
   it('still stamps assignee company for non-ITSM bucket-only rows', () => {
     const stamped = stampRecordsWithAssigneeCompany(
       [{
@@ -623,11 +670,49 @@ describe('Lead Tracker website filter', () => {
     { id: '4', request_id: 'LEAD-4', company_name: 'Refex', status: 'open' },
   ];
 
+  it('keeps each entity to its own websites', () => {
+    expect(leadWebsiteMatchesEntity('Refex Mobility', 'refex')).toBe(true);
+    expect(leadWebsiteMatchesEntity('Modepro', 'refex')).toBe(false);
+    expect(leadWebsiteMatchesEntity('Venwind Refex', 'refex')).toBe(false);
+    expect(leadWebsiteMatchesEntity('Modepro', 'extrovis')).toBe(true);
+    expect(leadWebsiteMatchesEntity('Refex Mobility', 'extrovis')).toBe(false);
+    expect(leadWebsiteMatchesEntity('Venwind Refex', 'venwind')).toBe(true);
+    expect(leadWebsiteMatchesEntity('RMC', 'venwind')).toBe(false);
+    const rows: AppRecordRow[] = [
+      { id: '1', request_id: 'LEAD-1', website: 'Refex Mobility', entity_key: 'refex', status: 'open' },
+      { id: '2', request_id: 'LEAD-2', website: 'Modepro', entity_key: 'refex', status: 'open' },
+      { id: '3', request_id: 'LEAD-3', website: 'Venwind Refex', entity_key: 'refex', status: 'open' },
+    ];
+    expect(filterAppRecords(rows, { entity: 'refex', leadMode: true }).map((row) => row.id)).toEqual(['1']);
+    expect(filterAppRecords(rows, { entity: 'extrovis', leadMode: true }).map((row) => row.id)).toEqual(['2']);
+    expect(filterAppRecords(rows, { entity: 'venwind', leadMode: true }).map((row) => row.id)).toEqual(['3']);
+  });
+
   it('filters by Website_and_form, not legal company', () => {
     expect(filterAppRecords(rows, { company: 'Refex Mobility', leadWebsiteMode: true }).map((r) => r.id)).toEqual(['1']);
     expect(filterAppRecords(rows, { company: 'Modepro', leadWebsiteMode: true }).map((r) => r.id)).toEqual(['2']);
     expect(filterAppRecords(rows, { company: 'Adonis', leadWebsiteMode: true }).map((r) => r.id)).toEqual(['3']);
     expect(filterAppRecords(rows, { company: 'Refex Industries Limited', leadWebsiteMode: true }).map((r) => r.id)).toEqual([]);
+  });
+
+  it('counts websites into Refex, Extrovis, and Venwind', () => {
+    expect(leadEntityCounts([
+      { id: '1', website: 'Refex Mobility' },
+      { id: '2', website: 'Modepro' },
+      { id: '3', website: 'Venwind' },
+      { id: '4', website: '3iMedtech' },
+    ]).map((row) => `${row.id}:${row.count}`)).toEqual(['refex:2', 'extrovis:1', 'venwind:1']);
+  });
+
+  it('keeps adoption users who are on the selected website leads', () => {
+    const users = [
+      { user_id: 'Us-1', user_name: 'Asha R', email: 'asha@refex.co.in' },
+      { user_id: 'Us-2', user_name: 'Bala K', email: 'bala@refex.co.in' },
+    ];
+    const modepro = leadUsersOnRecords(users, [
+      { id: '1', website: 'Modepro', requested_by: 'Asha R', assigned_to: 'Asha R' },
+    ]);
+    expect(modepro.map((user) => user.user_id)).toEqual(['Us-1']);
   });
 
   it('lists website options from the Website field', () => {
@@ -698,6 +783,40 @@ describe('misEligibleUsers — User filter matches MIS table', () => {
     expect(eligible.map((u) => u.user_name)).toEqual(['Bhukkay Naik']);
   });
 
+  it('keeps the login when an unsigned roster row is listed before the same person', () => {
+    const roster = [
+      {
+        user_id: 'UsNoSign',
+        user_name: 'Somasundaram J',
+        email: '',
+        last_sign_in: null,
+        ever_logged_in: false,
+        open: 0,
+        closed: 0,
+        rejected: 0,
+        total: 0,
+      },
+      {
+        user_id: 'UsSigned',
+        user_name: 'Somasundaram J',
+        email: 'somasundaram.j@refex.co.in',
+        last_sign_in: '2026-12-04T08:14:59Z',
+        ever_logged_in: true,
+        open: 0,
+        closed: 0,
+        rejected: 0,
+        total: 0,
+      },
+    ];
+    const tickets = buildMisUsersFromRecords(
+      [{ id: '1', assigned_to: 'Somasundaram J', assignee_id: 'UsNoSign', status: 'open' }],
+      roster,
+    );
+    const eligible = misEligibleUsers(tickets, roster);
+    expect(eligible.map((u) => u.user_name)).toEqual(['Somasundaram J']);
+    expect(eligible[0]?.last_sign_in).toBe('2026-12-04T08:14:59Z');
+  });
+
   it('keeps a roster member once they have tickets and a login', () => {
     const tickets = buildMisUsersFromRecords(
       [
@@ -725,6 +844,18 @@ describe('uniquePersonLabels', () => {
     expect(personLabelMatches('Keerthana', 'Keerthana S')).toBe(true);
     expect(personLabelMatches('Keerthana S', 'Keerthana')).toBe(true);
     expect(personLabelMatches('Ada Lovelace', 'Keerthana')).toBe(false);
+  });
+});
+
+describe('uniqueUsersForFilter', () => {
+  it('lists one person when the same name has two Kissflow ids', () => {
+    const rows = uniqueUsersForFilter([
+      { user_id: 'UsDO-1', user_name: 'Kalyanaraman Subramanian', email: 'one@refex.co.in', total: 0 },
+      { user_id: 'UsEg-2', user_name: 'Kalyanaraman Subramanian', email: 'two@refex.co.in', total: 0 },
+      { user_id: 'Us-3', user_name: 'Pradeep Selvam', email: 'pradeep@refex.co.in', total: 1 },
+    ]);
+    expect(rows.filter((row) => /kalyanaraman/i.test(String(row.user_name)))).toHaveLength(1);
+    expect(rows).toHaveLength(2);
   });
 });
 
@@ -841,6 +972,119 @@ describe('stampAppUsersWithCompanyFromRecords', () => {
     );
     expect(stamped[0].company || '').toBe('');
     expect(userMatchesCompanyFilter(stamped[0], companyIdFromLabel(holding))).toBe(false);
+  });
+});
+
+describe('expense entity and company keys', () => {
+  const rows = [
+    {
+      id: '1',
+      entity: 'RIL_RMC',
+      entity_key: 'ril_rmc',
+      company: 'Refex Industries Limited',
+      company_name: 'Refex Industries Limited',
+      status: 'open',
+    },
+    {
+      id: '2',
+      entity: 'ADMS_MedTech',
+      entity_key: 'adms_medtech',
+      company: 'Adonismedical',
+      company_name: 'Adonismedical',
+      company_key: 'adonismedical',
+      status: 'open',
+    },
+  ] as AppRecordRow[];
+
+  it('uses the entity key and the company key as filter values', () => {
+    expect(emsEntityOptionsFromRecords(rows).map((row) => [row.id, row.label])).toEqual([
+      ['adms_medtech', 'ADMS_MedTech'],
+      ['ril_rmc', 'RIL_RMC'],
+    ]);
+    const companies = emsCompanyOptionsFromRecords(rows, { useCompanyKey: true });
+    expect(companies.find((row) => row.label === 'Refex Industries Limited')?.id).toBe('refex-industries-limited');
+    expect(companies.find((row) => row.label === 'Adonismedical')?.id).toBe('adonismedical');
+    expect(filterAppRecords(rows, { entity: 'ril_rmc', emsEntityMode: true })).toHaveLength(1);
+    expect(filterAppRecords(rows, { entity: 'refex', emsEntityMode: true }).map((row) => row.id)).toEqual(['1', '2']);
+    expect(filterAppRecords(rows, { company: 'refex-industries-limited', emsCompanyMode: true })).toHaveLength(1);
+    expect(userMatchesEmsCompanyKey({ company: 'Refex Industries Limited' }, 'refex-industries-limited')).toBe(true);
+  });
+
+  it('keeps Refex, Extrovis, and Venwind claims apart', () => {
+    const claims = [
+      { id: 'refex', entity: 'RIL_RMC', entity_key: 'ril_rmc', company_name: 'Refex Industries Limited', status: 'open' },
+      { id: 'venwind', entity: 'VRPL', entity_key: 'vrpl', company_name: 'Venwind Refex Power Limited', status: 'open' },
+      { id: 'extrovis', entity: 'EXT', entity_key: 'ext', company_name: 'Pharmacare', status: 'open' },
+    ] as AppRecordRow[];
+    expect(filterAppRecords(claims, { entity: 'refex', emsEntityMode: true }).map((row) => row.id)).toEqual(['refex']);
+    expect(filterAppRecords(claims, { entity: 'venwind', emsEntityMode: true }).map((row) => row.id)).toEqual(['venwind']);
+    expect(filterAppRecords(claims, { entity: 'extrovis', emsEntityMode: true }).map((row) => row.id)).toEqual(['extrovis']);
+    expect(filterAppRecords(claims, { entity: 'refex', company: 'refex-industries-limited', emsEntityMode: true, emsCompanyMode: true })).toHaveLength(1);
+  });
+});
+
+describe('itsmCompaniesForEntity', () => {
+  it('keeps each IT Help Desk entity to its own companies', () => {
+    const refex = itsmCompaniesForEntity('refex').map((row) => row.label);
+    const extrovis = itsmCompaniesForEntity('extrovis').map((row) => row.label);
+    const venwind = itsmCompaniesForEntity('venwind').map((row) => row.label);
+    expect(refex).toContain('Refex Industries Limited');
+    expect(refex).not.toContain('Venwind Refex Power Limited');
+    expect(refex).not.toContain('Extrovis');
+    expect(extrovis).toEqual(['Extrovis', 'Pharmacare', 'Modepro', 'Kavispharma']);
+    expect(venwind).toEqual(['Venwind Refex Power Limited']);
+  });
+});
+
+describe('travelCompanyMatchesEntity', () => {
+  it('keeps Refex companies and leaves out Venwind', () => {
+    expect(travelCompanyMatchesEntity('Refex Industries Limited', 'refex')).toBe(true);
+    expect(travelCompanyMatchesEntity('Refex Holding Private Limited', 'refex')).toBe(true);
+    expect(travelCompanyMatchesEntity('Venwind Refex Power Limited', 'refex')).toBe(false);
+    expect(travelCompanyMatchesEntity('Yes', 'refex')).toBe(false);
+    expect(travelCompanyMatchesEntity('Venwind Refex Power Limited', 'venwind')).toBe(true);
+    expect(travelCompanyMatchesEntity('Refex Industries Limited', 'venwind')).toBe(false);
+    expect(travelCompanyMatchesEntity('Pharmacare', 'extrovis')).toBe(true);
+    expect(travelCompanyMatchesEntity('Refex Industries Limited', 'extrovis')).toBe(false);
+  });
+
+  it('lists Extrovis and Venwind companies for those entities', () => {
+    expect(travelEntityCompanyCatalog('extrovis').map((row) => row.label)).toEqual([
+      'Extrovis',
+      'Pharmacare',
+      'Modepro',
+      'Kavispharma',
+    ]);
+    expect(travelEntityCompanyCatalog('venwind').map((row) => row.label)).toEqual([
+      'Venwind Refex Power Limited',
+    ]);
+    expect(travelEntityCompanyCatalog('refex')).toEqual([]);
+  });
+});
+
+describe('travelUserInCompanyScope', () => {
+  const industries = { company: 'Refex Industries Limited' };
+  const venwind = { company: 'Venwind Refex Power Limited' };
+
+  it('keeps Refex companies when Refex is selected and All companies is selected', () => {
+    expect(travelUserInCompanyScope(industries, 'refex', 'all')).toBe(true);
+    expect(travelUserInCompanyScope(venwind, 'refex', 'all')).toBe(false);
+  });
+
+  it('keeps users of the companies stored on the selected entity', () => {
+    const companies = ['refex industries limited', 'refex holding private limited'];
+    expect(userMatchesClaimCompanies({ company: 'Refex Industries Limited' }, companies, 'all')).toBe(true);
+    expect(userMatchesClaimCompanies({ company: 'Venwind Refex Power Limited' }, companies, 'all')).toBe(false);
+    expect(userMatchesClaimCompanies(
+      { company: 'Refex Holding Private Limited' },
+      companies,
+      'refex holding private limited',
+    )).toBe(true);
+  });
+
+  it('keeps only the selected company', () => {
+    expect(travelUserInCompanyScope(industries, 'refex', companyIdFromLabel('Refex Industries Limited'))).toBe(true);
+    expect(travelUserInCompanyScope(venwind, 'venwind', companyIdFromLabel('Refex Industries Limited'))).toBe(false);
   });
 });
 

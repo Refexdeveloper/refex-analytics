@@ -146,6 +146,9 @@ export function iconForNeKpi(kind: NeAppKind, label: string, styleIndex = 0): Lu
     return isPr ? FileInput : ShoppingCart;
   }
 
+  if ((kind === 'expense' || kind === 'lead' || kind === 'solar' || kind === 'itsm' || kind === 'travel') && l.includes('rejected')) return XCircle;
+  if (kind === 'travel' && l.includes('booked')) return CalendarCheck;
+  if (kind === 'travel' && l.includes('claimed')) return Receipt;
   if (l.includes('rejected') || l.includes('cancelled') || l.includes('withdrawn')) {
     return APP_STATUS_ICONS[kind === 'consolidated' ? 'default' : kind]?.[3] || XCircle;
   }

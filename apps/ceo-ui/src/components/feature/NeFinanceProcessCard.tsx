@@ -8,6 +8,9 @@ export type FinancePackMetric = {
   value: number;
   format?: 'count' | 'inr';
   hint?: string;
+  icon?: LucideIcon;
+  /** Palette slot. Rejected cards use 3 so the icon stays red. */
+  styleIndex?: number;
   active?: boolean;
   onClick?: () => void;
 };
@@ -65,7 +68,8 @@ export default function NeFinanceProcessCard({
             value={metric.value}
             sub={metric.hint}
             valueFormat={metric.format === 'inr' ? 'inr' : 'count'}
-            styleIndex={index}
+            styleIndex={metric.styleIndex ?? index}
+            icon={metric.icon}
             active={metric.active}
             onClick={metric.onClick}
             shareOf={shareOf}

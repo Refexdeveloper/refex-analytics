@@ -7,10 +7,11 @@ import { resolveNeAppKind, type NeAppKind } from '@/lib/neKpiIcons';
 import { NE_DASH_CLASS, NE_TYPE } from '@/lib/neDashType';
 import EmbedAppRecordsTable from '@/components/feature/EmbedAppRecordsTable';
 import { MisMobileRecordCard } from '@/components/feature/MisMobileCards';
-import { buildEmbedDashboardPath, readEmbedReturnUrl } from '@/lib/embedMode';
-import { Landmark, LayoutDashboard, Plane, Receipt, RefreshCw, Repeat, Sun, Wallet } from 'lucide-react';
+import { buildEmbedDashboardPath, readEmbedReturnUrl, withEmbedParams } from '@/lib/embedMode';
+import { ArrowLeft, Landmark, LayoutDashboard, Plane, Receipt, RefreshCw, Repeat, Sun, Wallet, XCircle } from 'lucide-react';
 import {
   AlertCircle,
+  CalendarCheck,
   AlertTriangle,
   ChevronDown,
   Loader2,
@@ -19,6 +20,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { isBackendApiMode } from '@/services/backendApi';
+import { loadDashboard } from '@/services/dashboardApi';
 import { useAuth } from '@/hooks/AuthContext';
 import {
   appDashboardQueryKey,
@@ -41,11 +43,16 @@ import {
   countPmPortfolio,
   countTodayActivity,
   entityCountsFromRecords,
+  emsCompanyOptionsFromRecords,
+  expenseClaimEntity,
+  userMatchesEmsCompanyKey,
   filterAppRecords,
+  leadWebsiteMatchesEntity,
+  leadEntityCounts,
+  leadUsersOnRecords,
+  websiteCountsFromRecords,
   ensureFilterOption,
   filterOptionMatches,
-  mergeUserFilterOptions,
-  isUsableUserFilterLabel,
   uniqueUsersForFilter,
   mergeRosterWithTicketCounts,
   misEligibleUsers,
@@ -60,26 +67,40 @@ import {
   type PmPackMetric,
   type RecordKpiFocus,
 } from '@/lib/appDashboardClientFilter';
-import { countItsmSlaBreached, ITSM_CEO_RECORD_COLUMNS } from '@/lib/itsmRecordDisplay';
-import { countEmsSlaBreached, EMS_DASH_COLUMNS } from '@/lib/emsRecordDisplay';
-import { countTravelDeadlineSlaBreached, travelColumnsForPack, type TravelPackKind } from '@/lib/travelRecordDisplay';
-import { countTravelAirSlaBreached } from '@/lib/travelAirSla';
-import { countPmSla, PM_DASH_COLUMNS, type PmSlaReport } from '@/lib/pmSla';
+import { countItsmSlaBreached, isItsmSlaBreached, itsmSlaBreachAt, ITSM_CEO_RECORD_COLUMNS } from '@/lib/itsmRecordDisplay';
+import { countEmsSlaBreached, EMS_DASH_COLUMNS, isEmsSlaBreached } from '@/lib/emsRecordDisplay';
+import { countTravelDeadlineSlaBreached, isTravelDeadlineSlaBreached, isTravelDeadlineSlaProcess, travelDeadlineDueMs, travelColumnsForPack, travelPublicId, type TravelPackKind } from '@/lib/travelRecordDisplay';
+import { countTravelAirSlaBreached, isTravelAirSlaBreached } from '@/lib/travelAirSla';
+import { countPmSla, isPmSlaBreached, PM_DASH_COLUMNS, type PmSlaReport } from '@/lib/pmSla';
 import {
   countSolarSlaBreached,
+  isSolarSlaBreached,
+  solarDeadlineAt,
   SOLAR_DASH_COLUMNS,
   solarPackCountsFromRecords,
   solarRowMatchesPack,
 } from '@/lib/solarCategory';
-import { countP2pSlaBreached, P2P_DASH_COLUMNS } from '@/lib/p2pSla';
-import { countLeadSlaBreached, LEAD_DASH_COLUMNS } from '@/lib/leadSla';
+import { countP2pSlaBreached, isP2pSlaBreached, p2pDeadlineAt, P2P_DASH_COLUMNS, stampP2pDeadlinesFromMirror } from '@/lib/p2pSla';
+import { countLeadSlaBreached, isLeadSlaBreached, leadDeadlineAt, LEAD_DASH_COLUMNS, stampLeadDeadlinesFromMirror } from '@/lib/leadSla';
+import { mergeLeadWebsiteFilterOptions } from '@/services/leadReport';
 import { DASHBOARD_VERSION } from '@/lib/dashboardVersion';
 import { displayDashCount, displayWhen } from '@/lib/dashboardEmpty';
 import { compactMisName, looksLikeKissflowUserId, normalizeItsmPersonLabel, personDedupeKey } from '@/lib/personName';
 import {
   buildEntityBucketOptions,
   buildRefexCompanyOptions,
+  companiesForEntityBucket,
+  companyBelongsToEntity,
+  companyIdFromLabel,
+  isEntityBucketLabel,
+  itsmCompaniesForEntity,
+  resolveCompanyIdFromText,
+  normalizeCompanyText,
   sortCompanyFilterOptions,
+  travelCompanyMatchesEntity,
+  travelEntityCompanyCatalog,
+  travelUserInCompanyScope,
+  userMatchesClaimCompanies,
   userMatchesCompanyFilter,
 } from '@/lib/refexCompanies';
 import {
@@ -90,6 +111,7 @@ import {
 import ExecutiveDateFilterBar, { CARD_BORDER, MUTED } from '@/components/feature/ExecutiveDateFilterBar';
 import DashboardLoadingOverlay from '@/components/feature/DashboardLoadingOverlay';
 import AdoptionReportCard, { ADOPTION_REPORT_ID } from '@/components/feature/AdoptionReportCard';
+import TravelUserUsageReport, { TRAVEL_USAGE_REPORT_ID } from '@/components/feature/TravelUserUsageReport';
 import ItsmTopIssueUsersCard, {
   ITSM_TOP_INCIDENT_USERS_ID,
   ITSM_TOP_SR_USERS_ID,
@@ -101,6 +123,7 @@ import ItsmRecurringIssuesCard, {
   itsmRecurringMonthDrillKey,
 } from '@/components/feature/ItsmRecurringIssuesCard';
 import { adoptionCounts, type AdoptionFocus } from '@/lib/adoptionReport';
+import { uniqueUsagePeople } from '@/lib/travelUserUsage';
 import {
   buildItsmRecurringUserTable,
   buildItsmTopIssueUsers,
@@ -209,6 +232,114 @@ function currentIstMonth(): number {
   } catch {
     return new Date().getMonth() + 1;
   }
+}
+
+function leadUsageOverdue(row: AppRecordRow, cutoffMs: number): boolean {
+  return isLeadSlaBreached(row, new Date(cutoffMs));
+}
+
+const USAGE_STATUS_STEP = /^(inprogress|in progress|open|pending|draft|completed|rejected|withdrawn|closed|done)$/i;
+
+function usageTaskTitle(row: AppRecordRow, fallback: string) {
+  const id = String(row.request_id || row.id || fallback).trim();
+  const step = String(row.current_step || row.status_raw || '').trim();
+  const stepLabel = step && step !== '—' && !USAGE_STATUS_STEP.test(step) ? step : '';
+  const subject = String(row.subject || '').trim();
+  const title = stepLabel ? `${id} · ${stepLabel}` : id;
+  const detail = subject && subject.toLowerCase() !== id.toLowerCase() && subject.toLowerCase() !== stepLabel.toLowerCase()
+    ? subject
+    : '';
+  return { title, detail };
+}
+
+function leadUsageTask(row: AppRecordRow, overdue: boolean) {
+  const deadline = leadDeadlineAt(row);
+  return {
+    ...usageTaskTitle(row, 'Lead'),
+    overdueSince: overdue && deadline ? deadline.toISOString() : null,
+  };
+}
+
+function emsUsageTask(row: AppRecordRow, overdue: boolean) {
+  const raw = row.expected_at ?? row.deadline ?? row.Deadline;
+  const due = raw ? new Date(String(raw)) : null;
+  return {
+    ...usageTaskTitle(row, 'Claim'),
+    overdueSince: overdue && due && !Number.isNaN(due.getTime()) ? due.toISOString() : null,
+  };
+}
+
+function p2pUsageOverdue(row: AppRecordRow, cutoffMs: number): boolean {
+  return isP2pSlaBreached(row, new Date(cutoffMs));
+}
+
+function p2pUsageTask(row: AppRecordRow, overdue: boolean) {
+  const deadline = p2pDeadlineAt(row);
+  return {
+    ...usageTaskTitle(row, 'Document'),
+    overdueSince: overdue && deadline ? deadline.toISOString() : null,
+  };
+}
+
+function pmUsageDue(row: AppRecordRow): Date | null {
+  const raw = row.expected_at ?? row.end_date ?? row.End_Date ?? row.fetch_End_date ?? row.deadline ?? row.sla_deadline;
+  if (!raw) return null;
+  const due = new Date(String(raw));
+  return Number.isNaN(due.getTime()) ? null : due;
+}
+
+function pmUsageOverdue(row: AppRecordRow, cutoffMs: number): boolean {
+  return isPmSlaBreached(row, cutoffMs);
+}
+
+function pmUsageTask(row: AppRecordRow, overdue: boolean) {
+  const deadline = pmUsageDue(row);
+  return {
+    ...usageTaskTitle(row, 'Task'),
+    overdueSince: overdue && deadline ? deadline.toISOString() : null,
+  };
+}
+
+function travelUsageOverdue(row: AppRecordRow, cutoffMs: number): boolean {
+  if (isTravelDeadlineSlaProcess(row.process_id)) return isTravelDeadlineSlaBreached(row, cutoffMs);
+  return isTravelAirSlaBreached(row);
+}
+
+function travelUsageDue(row: AppRecordRow): Date | null {
+  if (isTravelDeadlineSlaProcess(row.process_id)) {
+    const due = travelDeadlineDueMs(row);
+    return Number.isFinite(due) ? new Date(due) : null;
+  }
+  const depart = row.departure_date ? new Date(String(row.departure_date)) : null;
+  return depart && !Number.isNaN(depart.getTime()) ? depart : null;
+}
+
+function travelUsageTask(row: AppRecordRow, overdue: boolean) {
+  const deadline = travelUsageDue(row);
+  return {
+    ...usageTaskTitle({ ...row, request_id: travelPublicId(row) }, 'Request'),
+    overdueSince: overdue && deadline ? deadline.toISOString() : null,
+  };
+}
+
+function solarUsageTask(row: AppRecordRow, overdue: boolean) {
+  const deadline = solarDeadlineAt(row);
+  return {
+    ...usageTaskTitle(row, 'Claim'),
+    overdueSince: overdue && deadline ? deadline.toISOString() : null,
+  };
+}
+
+function itsmUsageOverdue(row: AppRecordRow, cutoffMs: number): boolean {
+  return isItsmSlaBreached(row, new Date(cutoffMs));
+}
+
+function itsmUsageTask(row: AppRecordRow, overdue: boolean) {
+  const breach = overdue ? itsmSlaBreachAt(row, new Date('2099-01-01T00:00:00Z')) : null;
+  return {
+    ...usageTaskTitle(row, 'Ticket'),
+    overdueSince: breach ? breach.toISOString() : null,
+  };
 }
 
 function misPersonKey(u: AppDashboardUser): string {
@@ -529,12 +660,80 @@ function PmSection({
   );
 }
 
+const PM_PAGE_PACKS = ['projects', 'tasks', 'individual', 'subtasks'] as const;
+const PM_PAGE_METRICS = ['total', 'open', 'closed', 'sla_breached', 'at_risk', 'projects_overdue'] as const;
+
+function pmDashPageTitle(pack: string, metric: string): string {
+  const titles: Record<string, string> = {
+    'today:opened': 'Opened today',
+    'today:closed': 'Closed today',
+    'projects:total': 'Total projects',
+    'projects:open': 'Projects in progress',
+    'projects:closed': 'Completed projects',
+    'projects:projects_overdue': 'Overdue projects',
+    'tasks:total': 'Total tasks',
+    'tasks:open': 'Tasks in progress',
+    'tasks:closed': 'Completed tasks',
+    'tasks:sla_breached': 'SLA breached tasks',
+    'tasks:at_risk': 'Tasks at risk',
+    'individual:total': 'Total individual tasks',
+    'individual:open': 'Individual tasks in progress',
+    'individual:closed': 'Completed individual tasks',
+    'subtasks:total': 'Total sub-tasks',
+    'subtasks:open': 'Sub-tasks in progress',
+    'subtasks:closed': 'Completed sub-tasks',
+    'subtasks:sla_breached': 'SLA breached sub-tasks',
+    'users:': 'Users',
+    'adoption:ever': 'Adoption overall',
+    'adoption:today': 'Adoption today',
+    'signed:today': 'Signed in today',
+  };
+  return titles[`${pack}:${metric}`] || 'Project Management';
+}
+
+type PmDashPage =
+  | { kind: 'pack'; key: PmPackKind; metric: PmPackMetric; title: string }
+  | { kind: 'today'; metric: 'opened' | 'closed'; title: string }
+  | { kind: 'users'; title: string }
+  | { kind: 'adoption'; focus: 'ever' | 'today'; title: string }
+  | { kind: 'signed'; title: string };
+
+function readPmDashPage(params: URLSearchParams): PmDashPage | null {
+  const pack = params.get('pm') || '';
+  const metric = params.get('metric') || '';
+  if (!pack) return null;
+  if (pack === 'users') return { kind: 'users', title: pmDashPageTitle('users', '') };
+  if (pack === 'signed') return { kind: 'signed', title: pmDashPageTitle('signed', 'today') };
+  if (pack === 'adoption' && (metric === 'ever' || metric === 'today')) {
+    return { kind: 'adoption', focus: metric, title: pmDashPageTitle('adoption', metric) };
+  }
+  if (pack === 'today' && (metric === 'opened' || metric === 'closed')) {
+    return { kind: 'today', metric, title: pmDashPageTitle('today', metric) };
+  }
+  if (
+    (PM_PAGE_PACKS as readonly string[]).includes(pack)
+    && (PM_PAGE_METRICS as readonly string[]).includes(metric)
+  ) {
+    if (pack === 'projects' && (metric === 'sla_breached' || metric === 'at_risk')) return null;
+    if (pack !== 'projects' && metric === 'projects_overdue') return null;
+    if ((pack === 'individual' || pack === 'subtasks') && metric === 'at_risk') return null;
+    if (pack === 'individual' && metric === 'sla_breached') return null;
+    return {
+      kind: 'pack',
+      key: pack as PmPackKind,
+      metric: metric as PmPackMetric,
+      title: pmDashPageTitle(pack, metric),
+    };
+  }
+  return null;
+}
+
 export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, onRefreshingChange }: Props) {
   const appId = resolveBackendApplicationId(app);
   const appKind = resolveNeAppKind(appId, app?.displayName || app?.name);
   const navigate = useNavigate();
   const { id: routeAppId } = useParams<{ id: string }>();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const embedReturnTo = readEmbedReturnUrl(searchParams);
   const { isAdmin } = useAuth();
   const [entity, setEntity] = useState('all');
@@ -556,6 +755,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   const [p2pPackFocus, setP2pPackFocus] = useState<{ key: P2pPackKind; metric: P2pPackMetric } | null>(null);
   const [adoptionFocus, setAdoptionFocus] = useState<AdoptionFocus>('all');
   const [adoptionOpen, setAdoptionOpen] = useState(false);
+  const [usageReportOpen, setUsageReportOpen] = useState(false);
   /** Adoption cards (Lead / ITSM / EMS / P2P / …) use APP_ROLE roster; leadAdoptionList kept for legacy MIS drill paths. */
   const [leadAdoptionList, setLeadAdoptionList] = useState<'mis' | 'roster'>('roster');
   const [topIssueUsersFocus, setTopIssueUsersFocus] = useState<'sr' | 'incident' | null>(null);
@@ -572,6 +772,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   const [usersOpen, setUsersOpen] = useState(false);
   const misSectionRef = useRef<HTMLDivElement>(null);
   const refreshGenRef = useRef(0);
+  const travelSignInRetryRef = useRef(false);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -583,6 +784,8 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   const inventoryReadyRef = useRef(false);
   const inventoryGenRef = useRef(0);
   const [fallbackAppUsers, setFallbackAppUsers] = useState<AppDashboardUser[]>([]);
+  /** Expense, Travel, Lead, IT Help Desk, Solar, and Procurement to Pay APP_ROLE totals from the workspace overview (filter = total, card = adopted). */
+  const [rosterAppTotals, setRosterAppTotals] = useState<{ total: number; adopted: number; rate: number; today: number } | null>(null);
 
   const resolvedDates = useMemo(
     () => resolveDateScope({ period, calendarYear, calendarMonth, dateFrom, dateTo }),
@@ -676,6 +879,33 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
           else if (painted) base = painted;
         }
 
+        // A cached travel payload can have ticket KPIs and zero last_sign_in flags.
+        // That zeros the MIS Users card. Revalidate once so assignees keep their Kissflow login.
+        const travelApp = /travel|expense_and_travel/i.test(appId || '');
+        const rowsHaveSignIn = (rows?: AppDashboardUser[]) => (
+          (rows || []).some((u) => Boolean(u?.last_sign_in) || u?.ever_logged_in === true)
+        );
+        if (
+          travelApp
+          && base
+          && !rowsHaveSignIn(base.users)
+          && !rowsHaveSignIn(base.app_users)
+          && !travelSignInRetryRef.current
+        ) {
+          travelSignInRetryRef.current = true;
+          const retry = await loadApplicationDashboard({
+            applicationId: appId,
+            environment,
+            period: 'all',
+            skipCache: true,
+            preferCache: true,
+          }).catch(() => null);
+          if (gen !== refreshGenRef.current) return;
+          if (retry?.data && (rowsHaveSignIn(retry.data.users) || rowsHaveSignIn(retry.data.app_users))) {
+            base = retry.data;
+          }
+        }
+
         if (base) setData(base);
         setLoading(false);
         setRefreshing(false);
@@ -701,6 +931,9 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         const keepsRoleRoster = appKind === 'lead'
           || appKind === 'pm'
           || appKind === 'itsm'
+          || appKind === 'travel'
+          || appKind === 'solar'
+          || appKind === 'p2p'
           || (appKind === 'expense' && !/travel|expense_and_travel/i.test(appId || ''));
         if (!keepsRoleRoster && !base?.app_users?.length) {
           void loadApplicationAppUsers({ applicationId: appId, environment }).then((roster) => {
@@ -726,10 +959,43 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   );
 
   useEffect(() => {
+    const usesOverviewRoster = appKind === 'travel'
+      || appKind === 'lead'
+      || appKind === 'pm'
+      || appKind === 'itsm'
+      || appKind === 'solar'
+      || appKind === 'p2p'
+      || (appKind === 'expense' && !/travel|expense_and_travel/i.test(appId || ''));
+    if (!isBackendApiMode() || !usesOverviewRoster) {
+      setRosterAppTotals(null);
+      return;
+    }
+    let cancelled = false;
+    void loadDashboard('production', { live: false }).then((result) => {
+      if (cancelled || !result.ok || !result.data) return;
+      const needle = appId.replace(/^(production|development)-/i, '');
+      const match = result.data.applications.find((row) => (
+        String(row.application_id || '').replace(/^(production|development)-/i, '') === needle
+      ));
+      const total = Number(match?.metrics.total_users || 0);
+      const rate = Number(match?.metrics.sign_in_rate_overall || 0);
+      const today = Number(match?.metrics.sign_in_today || 0);
+      const adopted = total > 0 ? Math.round((total * rate) / 100) : 0;
+      setRosterAppTotals({ total, adopted, rate, today });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [appId, appKind]);
+
+  useEffect(() => {
     const wantsRoleRoster = appKind === 'lead'
       || appKind === 'pm'
       || appKind === 'itsm'
-      || (appKind === 'expense' && !/travel|expense_and_travel/i.test(appId));
+      || appKind === 'travel'
+      || appKind === 'solar'
+      || appKind === 'p2p'
+      || (appKind === 'expense' && !/travel|expense_and_travel/i.test(appId || ''));
     if (!isBackendApiMode() || !appId || !wantsRoleRoster) return;
     let cancelled = false;
     const environment = (app.environment as 'production' | 'development') || 'production';
@@ -767,6 +1033,18 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
           setRecordsColumns(next.columns);
           setRecordsDataSource(next.dataSource);
           setInventoryLoading(false);
+          if (/lead/i.test(appId) && !next.items.some((row) => row.expected_at)) {
+            void stampLeadDeadlinesFromMirror(appId, next.items).then((stamped) => {
+              if (gen !== inventoryGenRef.current) return;
+              setRecordInventory(stamped);
+            });
+          }
+          if (/procurement|p2p/i.test(appId) && !next.items.some((row) => row.expected_at)) {
+            void stampP2pDeadlinesFromMirror(appId, next.items).then((stamped) => {
+              if (gen !== inventoryGenRef.current) return;
+              setRecordInventory(stamped);
+            });
+          }
         },
       });
       if (gen !== inventoryGenRef.current) return;
@@ -775,6 +1053,18 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         setRecordInventory(inv.items);
         setRecordsColumns(inv.columns);
         setRecordsDataSource(inv.dataSource);
+        if (/lead/i.test(appId) && !inv.items.some((row) => row.expected_at)) {
+          void stampLeadDeadlinesFromMirror(appId, inv.items).then((stamped) => {
+            if (gen !== inventoryGenRef.current) return;
+            setRecordInventory(stamped);
+          });
+        }
+        if (/procurement|p2p/i.test(appId) && !inv.items.some((row) => row.expected_at)) {
+          void stampP2pDeadlinesFromMirror(appId, inv.items).then((stamped) => {
+            if (gen !== inventoryGenRef.current) return;
+            setRecordInventory(stamped);
+          });
+        }
       }
       if (!silent) setInventoryLoading(false);
     },
@@ -782,6 +1072,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   );
 
   useEffect(() => {
+    travelSignInRetryRef.current = false;
     inventoryReadyRef.current = false;
     inventoryGenRef.current += 1;
     setRecordInventory([]);
@@ -893,8 +1184,10 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   );
 
   const stampedInventory = useMemo(
-    () => stampRecordsWithAssigneeCompany(recordInventory, userRoster, { itsmCompanyMode }),
-    [itsmCompanyMode, recordInventory, userRoster],
+    () => (isEmsLayout
+      ? recordInventory
+      : stampRecordsWithAssigneeCompany(recordInventory, userRoster, { itsmCompanyMode })),
+    [isEmsLayout, itsmCompanyMode, recordInventory, userRoster],
   );
 
   const tableInventory = useMemo(() => {
@@ -905,29 +1198,14 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         base = base.filter((row) => section.match.test(String(row.process_id || row.subject || '')));
       }
     }
-    if (isSolarLayout && solarPackFocus) {
-      base = base.filter((row) => solarRowMatchesPack(row, solarPackFocus.key, solarPackFocus.metric));
-    }
-    if (isPmLayout && pmPackFocus) {
-      const projectState = buildPmProjectState(base);
-      if (pmPackFocus.key === 'projects') {
-        base = listPmProjectRows(base, { key: 'projects', metric: pmPackFocus.metric }, projectState);
-      } else {
-        base = base.filter((row) => pmRowMatchesPack(row, pmPackFocus, projectState));
-      }
-    }
     if (isP2pLayout && p2pPackFocus) {
       base = base.filter((row) => p2pRowMatchesPack(row, p2pPackFocus.key));
     }
     return base;
   }, [
     isP2pLayout,
-    isPmLayout,
-    isSolarLayout,
     p2pPackFocus,
-    pmPackFocus,
     recordInventory,
-    solarPackFocus,
     stampedInventory,
     travelMode,
     travelPackFocus,
@@ -975,21 +1253,24 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   const filterInventory = useMemo(() => {
     if (!periodScopedInventory.length) return [] as AppRecordRow[];
     return filterAppRecords(periodScopedInventory, {
-      // Same Entity buckets (Refex / Extrovis / Venwind) on every dashboard.
       entity,
+      emsEntityMode: isEmsLayout,
       itsmCompanyMode,
       travelMode,
+      leadMode,
     });
-  }, [entity, itsmCompanyMode, periodScopedInventory, travelMode]);
+  }, [entity, isEmsLayout, itsmCompanyMode, leadMode, periodScopedInventory, travelMode]);
 
   const companyScopedRecords = useMemo(() => {
     if (!useClientInventory) return [] as AppRecordRow[];
     return filterAppRecords(filterInventory, {
       company,
+      emsCompanyMode: isEmsLayout || (travelMode && entity !== 'all'),
       itsmCompanyMode,
       travelMode,
+      leadWebsiteMode: leadMode,
     });
-  }, [company, filterInventory, itsmCompanyMode, travelMode, useClientInventory]);
+  }, [company, entity, filterInventory, isEmsLayout, itsmCompanyMode, leadMode, travelMode, useClientInventory]);
 
   const scopeRecords = useMemo(() => {
     // IT Help Desk: Department filter removed — always all departments.
@@ -1282,6 +1563,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setP2pPackFocus(null);
     setAdoptionFocus('all');
     setAdoptionOpen(false);
+    setUsageReportOpen(false);
   }, [entity, company, department, userFilter, period, dateFrom, dateTo]);
 
   useEffect(() => {
@@ -1393,25 +1675,63 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
 
   /** Role dropdowns: one row per role user, separate from the adoption Users card. */
   const roleFilterUsers = useMemo(() => {
-    const roleDashboard = isEmsLayout || leadMode || isPmLayout || itsmCompanyMode || travelMode;
+    const roleDashboard = isEmsLayout || leadMode || isPmLayout || itsmCompanyMode || travelMode || isSolarLayout || isP2pLayout;
     if (!roleDashboard) return [] as AppDashboardUser[];
-    const namedRoster = (isPmLayout || itsmCompanyMode || travelMode) ? (data?.app_users || []) : [];
-    const source = fallbackAppUsers.length > namedRoster.length
-      ? fallbackAppUsers
-      : (namedRoster.length ? namedRoster : fallbackAppUsers);
+    const namedRoster = isPmLayout ? (data?.app_users || []) : [];
+    // Expense and Solar: only the application's database users (APP_ROLE). Claim requesters are not application users.
+    // Travel, Lead, IT Help Desk, and Procurement to Pay: application users only. Record requesters are not the application total.
+    const databaseUsers = (data?.app_users?.length ? data.app_users : fallbackAppUsers);
+    const fullRoster = travelMode || leadMode || itsmCompanyMode || isP2pLayout;
+    const source = (isEmsLayout || isSolarLayout)
+      ? databaseUsers
+      : fullRoster
+      ? [
+        ...(data?.app_users || []),
+        ...fallbackAppUsers,
+        ...(data?.users || []),
+      ]
+      : (fallbackAppUsers.length > namedRoster.length
+        ? fallbackAppUsers
+        : (namedRoster.length ? namedRoster : fallbackAppUsers));
     const roster = emsRoleUsers(source);
     if (!roster.length) return [] as AppDashboardUser[];
+    if (leadMode) {
+      const roleSource = (data?.app_users?.length || fallbackAppUsers.length)
+        ? [...(data?.app_users || []), ...fallbackAppUsers]
+        : roster;
+      const adopted = uniqueUsersForFilter(emsRoleUsers(roleSource))
+        .filter((user) => Boolean(user.ever_logged_in || user.last_sign_in));
+      if (entity === 'all' && company === 'all') return adopted;
+      return leadUsersOnRecords(adopted, companyScopedRecords);
+    }
     if (company === 'all' && entity === 'all') return roster;
     const stamped = stampAppUsersWithCompanyFromRecords(
       roster,
       stampedInventory.length ? stampedInventory : recordInventory,
     );
-    if (company !== 'all') return stamped.filter((u) => userMatchesCompanyFilter(u, company));
+    if (travelMode && entity !== 'all') {
+      const claimCompanies = emsCompanyOptionsFromRecords(filterInventory)
+        .filter((row) => travelCompanyMatchesEntity(row.label, entity))
+        .map((row) => row.id);
+      const catalogIds = travelEntityCompanyCatalog(entity).map((row) => row.label.toLowerCase());
+      const companyIds = [...new Set([...claimCompanies, ...catalogIds])];
+      return stamped.filter((user) => (
+        userMatchesClaimCompanies(user, companyIds, company)
+        || ((entity === 'extrovis' || entity === 'venwind') && String(company || 'all') === 'all' && travelUserInCompanyScope(user, entity, company))
+      ));
+    }
+    if ((travelMode || isSolarLayout || itsmCompanyMode || isP2pLayout || isPmLayout || isEmsLayout) && (entity !== 'all' || company !== 'all')) {
+      if ((isP2pLayout || isPmLayout || isEmsLayout) && company !== 'all') {
+        return stamped.filter((user) => userMatchesEmsCompanyKey(user, company));
+      }
+      return stamped.filter((user) => travelUserInCompanyScope(user, entity, company));
+    }
+    if (company !== 'all' && !leadMode) return stamped.filter((u) => userMatchesCompanyFilter(u, company));
     return stamped;
-  }, [company, data?.app_users, entity, fallbackAppUsers, isEmsLayout, isPmLayout, itsmCompanyMode, leadMode, recordInventory, stampedInventory, travelMode]);
+  }, [company, companyScopedRecords, data?.app_users, data?.users, entity, fallbackAppUsers, filterInventory, isEmsLayout, isPmLayout, isP2pLayout, isSolarLayout, itsmCompanyMode, leadMode, recordInventory, stampedInventory, travelMode]);
 
   const userFilterPeople = useMemo(() => {
-    if ((isEmsLayout || leadMode || isPmLayout || itsmCompanyMode || travelMode) && roleFilterUsers.length) return roleFilterUsers;
+    if ((isEmsLayout || leadMode || isPmLayout || itsmCompanyMode || travelMode || isSolarLayout || isP2pLayout) && roleFilterUsers.length) return roleFilterUsers;
     // Lead / ITSM / P2P / PM / Solar / Travel: User filter = adoption / APP_ROLE roster.
     if (
       leadMode
@@ -1442,50 +1762,54 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     travelMode,
   ]);
 
-  const userFilterOptions = useMemo(() => {
-    if (isEmsLayout || leadMode || isPmLayout || itsmCompanyMode || travelMode) {
-      const unique = emsRoleUsers(userFilterPeople)
-        .map((u) => ({ id: String(u.user_id), label: String(u.user_name) }))
-        .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
-      const base = [
-        { id: 'all', label: unique.length ? `All Users (${unique.length})` : 'All Users' },
-        ...unique,
-      ];
-      const selectedStillValid = unique.some((o) => filterOptionMatches(o, userFilter));
-      return selectedStillValid
-        ? ensureFilterOption(base, userFilter, assignedFilterName)
-        : base;
+  const travelRoleFilterUsers = useMemo(() => {
+    if (!travelMode || company !== 'all' || entity !== 'all') return [] as AppDashboardUser[];
+    return emsRoleUsers(data?.app_users || []);
+  }, [company, data?.app_users, entity, travelMode]);
+
+  const listedFilterUsers = useMemo(() => {
+    const roleDashboard = isEmsLayout || leadMode || isPmLayout || itsmCompanyMode || travelMode || isSolarLayout || isP2pLayout;
+    if (!roleDashboard) return uniqueUsersForFilter(userFilterPeople);
+    const travelUnscopedRole = travelMode && company === 'all' && entity === 'all' && travelRoleFilterUsers.length > 0;
+    const rows = emsRoleUsers(travelUnscopedRole ? travelRoleFilterUsers : userFilterPeople);
+    // Lead stores the same person on the role roster and on lead activity, often under two Kissflow ids.
+    if (leadMode) return uniqueUsersForFilter(rows);
+    return rows;
+  }, [company, entity, isEmsLayout, isPmLayout, isP2pLayout, isSolarLayout, itsmCompanyMode, leadMode, travelMode, travelRoleFilterUsers, userFilterPeople]);
+
+  const usageReportPeople = useMemo(() => {
+    if (userFilter === 'all') return listedFilterUsers;
+    return listedFilterUsers.filter((user) => userMatchesFilter(user, userFilter));
+  }, [listedFilterUsers, userFilter]);
+
+  const adoptionUsersCount = useMemo(() => {
+    const unscoped = company === 'all' && entity === 'all';
+    if (unscoped) {
+      const overview = Number(rosterAppTotals?.total || 0);
+      if (overview > 0) return overview;
+      const payload = Number(data?.metrics.total_users || 0);
+      if (payload > 0) return payload;
     }
-    const options = userFilterPeople
-      .filter((u) => {
-        const name = String(u.user_name || '').trim();
-        return isUsableUserFilterLabel(name, u.user_id);
-      })
+    return listedFilterUsers.length;
+  }, [company, data?.metrics.total_users, entity, listedFilterUsers.length, rosterAppTotals?.total]);
+
+  const userFilterOptions = useMemo(() => {
+    const unique = listedFilterUsers
       .map((u) => ({
         id: String(u.user_id || '').trim() || personDedupeKey(u.user_name) || String(u.user_name),
-        label: u.user_name || String(u.user_id),
-        email: String(u.email || '').trim().toLowerCase(),
-      }));
-    const deduped = new Map<string, { id: string; label: string }>();
-    for (const o of options) {
-      const key = o.email.includes('@')
-        ? `email:${o.email}`
-        : (o.id ? `id:${o.id.toLowerCase()}` : `name:${o.label.trim().toLowerCase()}`);
-      if (!deduped.has(key)) deduped.set(key, { id: o.id, label: o.label });
-    }
-    const unique = mergeUserFilterOptions([...deduped.values()]);
+        label: String(u.user_name || u.user_id),
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+    const filterCount = (isEmsLayout || isSolarLayout || leadMode) ? listedFilterUsers.length : adoptionUsersCount;
     const base = [
-      { id: 'all', label: unique.length ? `All Users (${unique.length})` : 'All Users' },
+      { id: 'all', label: filterCount ? `All Users (${filterCount})` : 'All Users' },
       ...unique,
     ];
-    // Keep a still-eligible selected id so <select> does not snap.
-    // Lead / ITSM / EMS / P2P / PM / Solar / Travel: filter already includes the full APP_ROLE roster.
-    // Other apps: do not re-add roster-only names absent from MIS.
     const selectedStillValid = unique.some((o) => filterOptionMatches(o, userFilter));
     return selectedStillValid
       ? ensureFilterOption(base, userFilter, assignedFilterName)
       : base;
-  }, [assignedFilterName, isEmsLayout, isPmLayout, itsmCompanyMode, leadMode, travelMode, userFilter, userFilterPeople]);
+  }, [adoptionUsersCount, assignedFilterName, isEmsLayout, isSolarLayout, leadMode, listedFilterUsers, userFilter]);
 
   useEffect(() => {
     if (userFilter === 'all') return;
@@ -1507,20 +1831,114 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   const hasMoreMisUsers = displayedMisUsers.length > pagedMisUsers.length;
 
   const entityOptions = useMemo(() => {
-    // Same Entity filter on every dashboard: Refex / Extrovis / Venwind.
+    // Same Entity filter on every dashboard, including Expense: Refex / Extrovis / Venwind.
     // Keep buckets at count 0 so the select cannot snap back to All.
     const source = periodScopedInventory.length ? periodScopedInventory : recordInventory;
-    const rows = entityCountsFromRecords(source, { itsmCompanyMode });
+    const rows = isEmsLayout
+      ? (['refex', 'extrovis', 'venwind'] as const).map((id) => ({
+        id,
+        label: id === 'refex' ? 'Refex' : id === 'extrovis' ? 'Extrovis' : 'Venwind',
+        count: source.filter((row) => expenseClaimEntity(row) === id).length,
+      }))
+      : leadMode
+        ? leadEntityCounts(source)
+        : entityCountsFromRecords(source, { itsmCompanyMode });
     const counts: Record<string, number> = {};
     for (const r of rows) counts[r.id] = r.count;
     return ensureFilterOption(
       buildEntityBucketOptions(counts, { mode: 'all_buckets', allLabel: 'All entities' }),
       entity,
     );
-  }, [entity, itsmCompanyMode, periodScopedInventory, recordInventory]);
+  }, [entity, isEmsLayout, itsmCompanyMode, leadMode, periodScopedInventory, recordInventory]);
 
   const companyOptions = useMemo(() => {
-    // Same Company filter on every dashboard: Refex catalog scoped by Entity.
+    if (leadMode) {
+      const source = periodScopedInventory.length ? periodScopedInventory : recordInventory;
+      const options = mergeLeadWebsiteFilterOptions(websiteCountsFromRecords(source))
+        .filter((row) => row.id === 'all' || leadWebsiteMatchesEntity(String(row.label || row.id), entity));
+      return ensureFilterOption(options, company);
+    }
+    if (travelMode && entity !== 'all') {
+      const fromClaims = emsCompanyOptionsFromRecords(filterInventory)
+        .filter((row) => travelCompanyMatchesEntity(row.label, entity));
+      const seen = new Set(fromClaims.map((row) => normalizeCompanyText(row.label)));
+      const catalog = travelEntityCompanyCatalog(entity)
+        .filter((row) => !seen.has(normalizeCompanyText(row.label)))
+        .map((row) => ({ id: row.label.toLowerCase(), label: row.label }));
+      return sortCompanyFilterOptions(ensureFilterOption(
+        [{ id: 'all', label: 'All companies' }, ...fromClaims, ...catalog],
+        company,
+      ));
+    }
+    if (isEmsLayout) {
+      const entityBucket = entity === 'refex' || entity === 'extrovis' || entity === 'venwind' ? entity : 'all';
+      const source = entityBucket === 'all'
+        ? (filterInventory.length ? filterInventory : recordInventory)
+        : filterInventory;
+      const fromClaims = emsCompanyOptionsFromRecords(source, { useCompanyKey: true })
+        .filter((row) => entityBucket === 'all' || travelCompanyMatchesEntity(row.label, entityBucket));
+      if (entityBucket === 'all') {
+        return sortCompanyFilterOptions(ensureFilterOption(
+          [{ id: 'all', label: 'All companies' }, ...fromClaims],
+          company,
+        ));
+      }
+      const catalog = itsmCompaniesForEntity(entityBucket);
+      const seen = new Set(catalog.map((row) => normalizeCompanyText(row.label)));
+      const extras = fromClaims.filter((row) => {
+        const key = normalizeCompanyText(row.label);
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return companyBelongsToEntity(row.label, entityBucket);
+      });
+      return sortCompanyFilterOptions(ensureFilterOption(
+        [
+          { id: 'all', label: 'All companies' },
+          ...catalog.map((row) => ({ id: row.id, label: row.label })),
+          ...extras,
+        ],
+        company,
+      ));
+    }
+    if ((itsmCompanyMode || isP2pLayout || isPmLayout) && (entity === 'refex' || entity === 'extrovis' || entity === 'venwind')) {
+      const source = filterInventory.length ? filterInventory : stampedInventory;
+      const rows = companyCountsFromRecords(source, { itsmCompanyMode, entity });
+      const counts: Record<string, number> = {};
+      for (const row of rows) counts[row.id] = row.count;
+      const catalog = itsmCompaniesForEntity(entity);
+      const seen = new Set(catalog.map((row) => normalizeCompanyText(row.label)));
+      const extras: Array<{ id: string; label: string }> = [];
+      const pushExtra = (id: string, label: string) => {
+        const key = normalizeCompanyText(label);
+        if (!key || seen.has(key) || !companyBelongsToEntity(label, entity)) return;
+        seen.add(key);
+        extras.push({ id, label });
+      };
+      for (const row of rows) {
+        if (row.id === 'all') continue;
+        pushExtra(row.id, row.label);
+      }
+      if (isP2pLayout || isPmLayout) {
+        for (const row of source) {
+          const label = String(row.company_name || row.company || row.entity || '').trim();
+          if (!label || label === '—' || label === '-' || isEntityBucketLabel(label)) continue;
+          pushExtra(resolveCompanyIdFromText(label) || companyIdFromLabel(label), label);
+        }
+      }
+      return sortCompanyFilterOptions(ensureFilterOption(
+        [
+          { id: 'all', label: 'All companies' },
+          ...catalog.map((row) => ({
+            id: row.id,
+            label: row.label,
+            count: Number(counts[row.id] || 0),
+          })),
+          ...extras,
+        ],
+        company,
+      ));
+    }
+    // Same Company filter on every other dashboard: Refex catalog scoped by Entity.
     const source = filterInventory.length ? filterInventory : stampedInventory;
     const companyEntity = entity === 'refex' || entity === 'extrovis' || entity === 'venwind'
       ? entity
@@ -1528,15 +1946,17 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     const rows = companyCountsFromRecords(source, { itsmCompanyMode, entity: companyEntity });
     const counts: Record<string, number> = {};
     for (const r of rows) counts[r.id] = r.count;
-    return sortCompanyFilterOptions(ensureFilterOption(
-      buildRefexCompanyOptions(counts, {
-        includeAll: true,
-        allLabel: 'All companies',
-        entity: companyEntity,
-      }),
-      company,
-    ));
-  }, [company, entity, filterInventory, itsmCompanyMode, stampedInventory]);
+    let options = buildRefexCompanyOptions(counts, {
+      includeAll: true,
+      allLabel: 'All companies',
+      entity: companyEntity,
+    });
+    if ((travelMode || isSolarLayout) && (companyEntity === 'refex' || companyEntity === 'venwind')) {
+      const allowed = new Set(companiesForEntityBucket(companyEntity).map((row) => row.id));
+      options = options.filter((row) => row.id === 'all' || allowed.has(row.id));
+    }
+    return sortCompanyFilterOptions(ensureFilterOption(options, company));
+  }, [company, entity, filterInventory, isEmsLayout, isPmLayout, isP2pLayout, isSolarLayout, itsmCompanyMode, leadMode, periodScopedInventory, recordInventory, stampedInventory, travelMode]);
 
   const departmentOptions = useMemo(() => {
     // IT Help Desk: no Department filter.
@@ -1545,7 +1965,9 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     }
     // Travel: distinct Department values from ticket records.
     if (travelMode) {
-      const allSource = stampedInventory.length ? stampedInventory : recordInventory;
+      const allSource = entity === 'all'
+        ? (stampedInventory.length ? stampedInventory : recordInventory)
+        : filterInventory;
       const rows = departmentCountsFromRecords(allSource);
       return ensureFilterOption(
         [{ id: 'all', label: 'All departments' }, ...rows.map((r) => ({ id: r.id, label: r.label, count: r.count }))],
@@ -1564,6 +1986,8 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     isEmsLayout,
     isPmLayout,
     itsmCompanyMode,
+    entity,
+    filterInventory,
     recordInventory,
     stampedInventory,
     travelMode,
@@ -1587,56 +2011,80 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   /** Same Entity + Company filters on every dashboard. */
   const showCompanyFilter = true;
 
+  const selectedUserAdoption = useMemo(() => {
+    if (userFilter === 'all') return null;
+    const merged = new Map<string, AppDashboardUser>();
+    for (const user of [...workUsers, ...listedFilterUsers]) {
+      if (!userMatchesFilter(user, userFilter)) continue;
+      const key = personDedupeKey(user.user_name) || String(user.user_id || '').trim().toLowerCase();
+      if (!key) continue;
+      const hit = merged.get(key);
+      if (!hit) {
+        merged.set(key, { ...user });
+        continue;
+      }
+      if (user.last_sign_in && (!hit.last_sign_in || new Date(String(user.last_sign_in)) > new Date(String(hit.last_sign_in)))) {
+        hit.last_sign_in = user.last_sign_in;
+      }
+      if (user.ever_logged_in) hit.ever_logged_in = true;
+    }
+    return adoptionCounts([...merged.values()]);
+  }, [listedFilterUsers, userFilter, workUsers]);
+
+  const travelEntityAdoption = useMemo(() => {
+    if (!travelMode || (entity === 'all' && company === 'all') || userFilter !== 'all') return null;
+    return adoptionCounts(listedFilterUsers);
+  }, [company, entity, listedFilterUsers, travelMode, userFilter]);
+
+  const leadScopeAdoption = useMemo(() => {
+    if (!leadMode || userFilter !== 'all' || (entity === 'all' && company === 'all')) return null;
+    return adoptionCounts(listedFilterUsers);
+  }, [company, entity, leadMode, listedFilterUsers, userFilter]);
+
   const scopedIdle = dropdownFiltersActive && useClientKpis && kpiTotal === 0;
   const companyScopedAdoption = company !== 'all'
     || (!itsmCompanyMode && department !== 'all')
     || entity !== 'all';
   const workAdoption = useMemo(() => adoptionCounts(workUsers), [workUsers]);
-  const adoptionOverall = scopedIdle
+  const payloadAdoption = Number(data?.metrics.sign_in_rate_overall ?? data?.metrics.user_adoption_pct ?? 0);
+  const adoptionPct = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : 0);
+  const adoptionOverall = selectedUserAdoption
+    ? adoptionPct(selectedUserAdoption.ever, selectedUserAdoption.all)
+    : travelEntityAdoption
+    ? adoptionPct(travelEntityAdoption.ever, travelEntityAdoption.all)
+    : leadScopeAdoption
+    ? adoptionPct(leadScopeAdoption.ever, leadScopeAdoption.all)
+    : scopedIdle
     ? 0
     : companyScopedAdoption
-      ? (workAdoption.all ? Math.round((workAdoption.ever / workAdoption.all) * 100) : 0)
-      : Number(data?.metrics.sign_in_rate_overall ?? data?.metrics.user_adoption_pct ?? 0);
-  const adoptionToday = scopedIdle
+      ? adoptionPct(workAdoption.ever, workAdoption.all)
+      : ((isEmsLayout || travelMode || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout || isPmLayout) && !payloadAdoption && rosterAppTotals)
+        ? rosterAppTotals.rate
+        : payloadAdoption;
+  const adoptionToday = selectedUserAdoption
+    ? adoptionPct(selectedUserAdoption.today, selectedUserAdoption.all)
+    : travelEntityAdoption
+    ? adoptionPct(travelEntityAdoption.today, travelEntityAdoption.all)
+    : leadScopeAdoption
+    ? adoptionPct(leadScopeAdoption.today, leadScopeAdoption.all)
+    : scopedIdle
     ? 0
     : companyScopedAdoption
-      ? (workAdoption.all ? Math.round((workAdoption.today / workAdoption.all) * 100) : 0)
+      ? adoptionPct(workAdoption.today, workAdoption.all)
       : Number(data?.metrics.sign_in_rate_today || 0);
-  const signedInToday = scopedIdle
+  const signedInToday = selectedUserAdoption
+    ? selectedUserAdoption.today
+    : travelEntityAdoption
+    ? travelEntityAdoption.today
+    : leadScopeAdoption
+    ? leadScopeAdoption.today
+    : scopedIdle
     ? 0
     : companyScopedAdoption
       ? workAdoption.today
-      : Number(data?.metrics.signed_in_today || 0);
-  // Same people as Adoption · overall: ever signed in, not the raw role-list total.
-  const apiAdoptedUsers = (() => {
-    const total = Number(data?.metrics.total_users || 0);
-    const never = Number(data?.metrics.never_logged_in);
-    if (total > 0 && Number.isFinite(never)) return Math.max(0, total - never);
-    const rate = Number(data?.metrics.sign_in_rate_overall ?? data?.metrics.user_adoption_pct);
-    if (total > 0 && Number.isFinite(rate)) return Math.round((total * rate) / 100);
-    return workAdoption.ever;
-  })();
-  const adoptionUserCount = scopedIdle
-    ? 0
-    : companyScopedAdoption
-      ? workAdoption.ever
-      : apiAdoptedUsers;
-  // Expense Management Users card = adopted users (ever signed in).
-  // Other adoption dashboards: Users card = same deduped roster as the User filter.
-  const roleAdoptedUsers = roleFilterUsers.filter(
-    (u) => Boolean(u.last_sign_in) || u.ever_logged_in === true,
-  ).length;
-  const usersCardCount = (isEmsLayout || isSolarLayout)
-    ? adoptionUserCount
-    : (leadMode || isPmLayout || itsmCompanyMode || travelMode)
-      ? (roleFilterUsers.length ? roleAdoptedUsers : adoptionUserCount)
-      : (
-    isP2pLayout
-  )
-    ? adoptionFilterUsers.length
-    : companyScopedAdoption
-      ? workUsers.length
-      : (workUsers.length || Number(data?.metrics.total_users || 0));
+      : ((isEmsLayout || travelMode || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout || isPmLayout) && !Number(data?.metrics.signed_in_today) && rosterAppTotals)
+        ? rosterAppTotals.today
+        : Number(data?.metrics.signed_in_today || 0);
 
   const p2pDocRows = useMemo((): P2pDocRow[] => {
     if (!isP2pLayout) return [];
@@ -1683,6 +2131,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setPmPackFocus(null);
     setP2pPackFocus(null);
     setAdoptionOpen(false);
+    setUsageReportOpen(false);
     setTopIssueUsersFocus(null);
     setTicketIssueFocus(null);
     setRecordsRequester(null);
@@ -1691,7 +2140,8 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setKpiFocus((prev) => {
       const next = prev === focus ? null : focus;
       if (
-        !next
+        isSolarLayout
+        || !next
         || next === 'total'
         || next === 'opened_today'
         || next === 'closed_today'
@@ -1706,7 +2156,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     window.requestAnimationFrame(() => {
       misSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
-  }, []);
+  }, [isSolarLayout]);
 
   const handleP2pPackClick = useCallback((key: P2pPackKind, metric: P2pPackMetric) => {
     setKpiFocus(null);
@@ -1714,6 +2164,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setSolarPackFocus(null);
     setPmPackFocus(null);
     setAdoptionOpen(false);
+    setUsageReportOpen(false);
     setTopIssueUsersFocus(null);
     setTicketIssueFocus(null);
     setP2pPackFocus((prev) => {
@@ -1755,6 +2206,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setPmPackFocus(null);
     setP2pPackFocus(null);
     setAdoptionOpen(false);
+    setUsageReportOpen(false);
     setTopIssueUsersFocus(null);
     setTicketIssueFocus(null);
     setSolarPackFocus((prev) => {
@@ -1762,8 +2214,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         setRecordsStatus('all');
         return null;
       }
-      if (key === 'operation' && metric === 'closed') setRecordsStatus('all');
-      else setRecordsStatus(metric);
+      setRecordsStatus('all');
       return { key, metric };
     });
     window.requestAnimationFrame(() => {
@@ -1771,35 +2222,80 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     });
   }, []);
 
-  const handlePmPackClick = useCallback((key: PmPackKind, metric: PmPackMetric) => {
-    setKpiFocus(null);
+  const pmDashPage = useMemo(
+    () => (isPmLayout ? readPmDashPage(searchParams) : null),
+    [isPmLayout, searchParams],
+  );
+
+  const openPmDashPage = useCallback((pm: string, metric?: string) => {
+    setSearchParams(withEmbedParams(searchParams, {
+      tab: 'dashboard',
+      pm,
+      metric: metric ?? null,
+    }));
+  }, [searchParams, setSearchParams]);
+
+  const closePmDashPage = useCallback(() => {
+    setSearchParams(withEmbedParams(searchParams, { tab: 'dashboard', pm: null, metric: null }));
+  }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
+    if (!isPmLayout) return undefined;
+    const page = readPmDashPage(searchParams);
+    if (!page) {
+      setPmPackFocus(null);
+      setUsageReportOpen(false);
+      setAdoptionOpen(false);
+      setKpiFocus((prev) => (prev === 'opened_today' || prev === 'closed_today' ? null : prev));
+      return undefined;
+    }
     setTravelPackFocus(null);
     setSolarPackFocus(null);
     setP2pPackFocus(null);
-    setAdoptionOpen(false);
     setTopIssueUsersFocus(null);
     setTicketIssueFocus(null);
-    setPmPackFocus((prev) => {
-      if (prev?.key === key && prev?.metric === metric) {
-        setRecordsStatus('all');
-        return null;
-      }
-      // Project cards + SLA breached already encode status in the pack filter —
-      // keep status=all so the table shows every matching task.
-      setRecordsStatus(
-        key === 'projects' || metric === 'sla_breached' || metric === 'at_risk' || metric === 'projects_overdue'
-          ? 'all'
-          : metric === 'open'
-            ? 'open'
-            : metric === 'closed'
-              ? 'closed'
-              : 'all',
-      );
-      return { key, metric };
-    });
-    // Always jump to the Records table (SLA Breached and other pack cards).
-    scrollToAppRecords();
-  }, []);
+    if (page.kind === 'pack') {
+      setKpiFocus(null);
+      setUsageReportOpen(false);
+      setAdoptionOpen(false);
+      setRecordsStatus('all');
+      setPmPackFocus((prev) => (
+        prev?.key === page.key && prev.metric === page.metric ? prev : { key: page.key, metric: page.metric }
+      ));
+    } else if (page.kind === 'today') {
+      setPmPackFocus(null);
+      setUsageReportOpen(false);
+      setAdoptionOpen(false);
+      setRecordsStatus('all');
+      setKpiFocus(page.metric === 'opened' ? 'opened_today' : 'closed_today');
+    } else if (page.kind === 'users') {
+      setPmPackFocus(null);
+      setKpiFocus(null);
+      setAdoptionOpen(false);
+      setRecordsStatus('all');
+      setUsageReportOpen(true);
+    } else {
+      setPmPackFocus(null);
+      setKpiFocus(null);
+      setUsageReportOpen(false);
+      setAdoptionFocus(page.kind === 'adoption' ? page.focus : 'today');
+      setAdoptionOpen(true);
+      setLeadAdoptionList('roster');
+    }
+    const target = page.kind === 'users'
+      ? TRAVEL_USAGE_REPORT_ID
+      : page.kind === 'adoption' || page.kind === 'signed'
+        ? ADOPTION_REPORT_ID
+        : APP_RECORDS_SECTION_ID;
+    const timer = window.setTimeout(() => {
+      document.getElementById(target)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [isPmLayout, searchParams]);
+
+  const handlePmPackClick = useCallback((key: PmPackKind, metric: PmPackMetric) => {
+    openPmDashPage(key, metric);
+  }, [openPmDashPage]);
 
   const handleAdoptionClick = useCallback((focus: AdoptionFocus) => {
     setKpiFocus(null);
@@ -1810,6 +2306,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setTopIssueUsersFocus(null);
     setTicketIssueFocus(null);
     setRecordsStatus('all');
+    setUsageReportOpen(false);
     setUsersOpen(false);
     // Lead / ITSM / EMS / P2P / Solar / PM / Travel Users card → APP_ROLE adoption roster list.
     // Adoption · overall / Signed in today → full APP_ROLE roster.
@@ -1849,8 +2346,15 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     || isSolarLayout
     || travelMode
   )
-    ? adoptionFilterUsers
+    ? ((isEmsLayout || travelMode || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout) ? userFilterPeople : adoptionFilterUsers)
     : workUsers;
+  const usersCardCount = selectedUserAdoption
+    ? selectedUserAdoption.all
+    : travelEntityAdoption
+      ? travelEntityAdoption.all
+      : leadScopeAdoption
+        ? leadScopeAdoption.all
+        : adoptionUsersCount;
 
   const handleTopIssueUsersClick = useCallback((kind: 'sr' | 'incident') => {
     setKpiFocus(null);
@@ -1859,6 +2363,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setPmPackFocus(null);
     setP2pPackFocus(null);
     setAdoptionOpen(false);
+    setUsageReportOpen(false);
     setRecurringIssuesOpen(false);
     setRecordsRequester(null);
     setRecurringDrillKey(null);
@@ -1888,6 +2393,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setPmPackFocus(null);
     setP2pPackFocus(null);
     setAdoptionOpen(false);
+    setUsageReportOpen(false);
     setTopIssueUsersFocus(null);
     setTopIssueDrillKey(null);
     setTopIssueDrillMetric(null);
@@ -1947,6 +2453,40 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     return api;
   }, [data?.portfolio, isPmLayout, kpiRecords, useClientKpis]);
 
+  const pmCardRows = useMemo(() => {
+    if (!isPmLayout || !pmPackFocus) return null;
+    const counted = countPmPortfolio(kpiRecords);
+    const clientHasRows = counted.tasks_total + counted.subtasks_total > 0;
+    const base = clientHasRows
+      ? kpiRecords
+      : (stampedInventory.length ? stampedInventory : recordInventory);
+    const projectState = buildPmProjectState(base);
+    const packOpts = { excludeBot: pmExcludeBot };
+    if (pmPackFocus.key === 'projects') {
+      return listPmProjectRows(base, { key: 'projects', metric: pmPackFocus.metric }, projectState, packOpts);
+    }
+    return base.filter((row) => pmRowMatchesPack(row, pmPackFocus, projectState, packOpts));
+  }, [isPmLayout, kpiRecords, pmExcludeBot, pmPackFocus, recordInventory, stampedInventory]);
+
+  const solarCardRows = useMemo(() => {
+    if (!isSolarLayout) return null;
+    if (solarPackFocus) {
+      return kpiRecords.filter((row) => solarRowMatchesPack(row, solarPackFocus.key, solarPackFocus.metric));
+    }
+    if (!kpiFocus) return null;
+    if (kpiFocus === 'sla_breached') return kpiRecords.filter((row) => isSolarSlaBreached(row));
+    if (kpiFocus === 'open' || kpiFocus === 'closed' || kpiFocus === 'rejected') {
+      return kpiRecords.filter((row) => {
+        const status = String(row.status || '').toLowerCase();
+        if (kpiFocus === 'closed') return status === 'closed';
+        if (kpiFocus === 'rejected') return status === 'rejected';
+        return status !== 'closed' && status !== 'rejected';
+      });
+    }
+    if (kpiFocus === 'total' || kpiFocus === 'opened_today' || kpiFocus === 'closed_today') return kpiRecords;
+    return null;
+  }, [isSolarLayout, kpiFocus, kpiRecords, solarPackFocus]);
+
   const solarPackCounts = useMemo(() => {
     if (useClientInventory) return solarPackCountsFromRecords(kpiRecords);
     const cats = data?.by_category || [];
@@ -1994,7 +2534,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       company={company}
       onCompanyChange={showCompanyDropdown ? handleCompanyChange : undefined}
       companyOptions={showCompanyDropdown ? companyOptions : undefined}
-      companyLabel="Company"
+      companyLabel={leadMode ? 'Website' : 'Company'}
       department={department}
       onDepartmentChange={showDepartmentFilter ? handleDepartmentChange : undefined}
       departmentOptions={showDepartmentFilter ? departmentOptions : undefined}
@@ -2072,7 +2612,21 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
 
         {data && (
           <>
-            {isPmLayout ? (
+            {isPmLayout && pmDashPage ? (
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <button
+                    type="button"
+                    onClick={closePmDashPage}
+                    className="inline-flex items-center gap-1 text-sm font-semibold text-[#3977BE] hover:underline"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    Dashboard
+                  </button>
+                  <h2 className={`mt-1 ${NE_TYPE.sectionTitle}`}>{pmDashPage.title}</h2>
+                </div>
+              </div>
+            ) : isPmLayout ? (
               <div className="space-y-5">
                 <PmSection
                   appKind={appKind}
@@ -2083,14 +2637,14 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                       value: todayActivity.opened,
                       styleIndex: 0,
                       active: kpiFocus === 'opened_today',
-                      onClick: () => handleKpiClick('opened_today'),
+                      onClick: () => openPmDashPage('today', 'opened'),
                     },
                     {
                       label: 'Closed today',
                       value: todayActivity.closed,
                       styleIndex: 2,
                       active: kpiFocus === 'closed_today',
-                      onClick: () => handleKpiClick('closed_today'),
+                      onClick: () => openPmDashPage('today', 'closed'),
                     },
                   ]}
                 />
@@ -2326,8 +2880,17 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                     themes={EMBED_KPI_THEMES}
                     styleIndex={1}
                     surface="white"
-                    active={adoptionOpen && adoptionFocus === 'all'}
-                    onClick={() => handleAdoptionClick('all')}
+                    active={usageReportOpen}
+                    onClick={() => {
+                      setKpiFocus(null);
+                      setTravelPackFocus(null);
+                      setAdoptionOpen(false);
+                      setRecordsStatus('all');
+                      setUsageReportOpen(true);
+                      window.setTimeout(() => {
+                        document.getElementById(TRAVEL_USAGE_REPORT_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }, 40);
+                    }}
                   />
                   <EmbedKpiCard
                     label="Signed in today"
@@ -2351,6 +2914,21 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                     onClick={() => handleAdoptionClick('today')}
                   />
                 </div>
+                {usageReportOpen ? (
+                  <TravelUserUsageReport
+                    people={usageReportPeople}
+                    records={kpiRecords}
+                    description="Who used the app on the day and each person's travel requests. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
+                    roleFallback="Travel user"
+                    filePrefix="travel-user-usage"
+                    usedLabel="Used the app"
+                    unusedLabel="Not used"
+                    initialFilter="everyone"
+                    isOverdue={travelUsageOverdue}
+                    taskCards
+                    describeOpenTask={travelUsageTask}
+                  />
+                ) : null}
                 {TRAVEL_PROCESS_SECTIONS.map((section) => {
                   const rows = kpiRecords.filter((r) => section.match.test(String(r.process_id || r.subject || '')));
                   const total = rows.length;
@@ -2372,7 +2950,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                           { label: 'Total', value: total, hint: requestsSub(total), active: packActive('total'), onClick: () => handleTravelPackClick('booking', 'total') },
                           { label: 'Open', value: open, active: packActive('open'), onClick: () => handleTravelPackClick('booking', 'open') },
                           { label: 'Closed', value: closed, active: packActive('closed'), onClick: () => handleTravelPackClick('booking', 'closed') },
-                          { label: 'Booked', value: amountTotals.booking, format: 'inr', hint: requestsSub(total), active: packActive('amount'), onClick: () => handleTravelPackClick('booking', 'amount') },
+                          { label: 'Booked', value: amountTotals.booking, format: 'inr', hint: requestsSub(total), icon: CalendarCheck, styleIndex: 0, active: packActive('amount'), onClick: () => handleTravelPackClick('booking', 'amount') },
                           {
                             label: 'SLA breached',
                             value: slaBreached,
@@ -2386,7 +2964,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                   const submitted = section.kind === 'advance' ? amountTotals.advance : amountTotals.claimed;
                   const claimedAmt = sumRecordAmount(rows, 'closed');
                   const lastMetric = claimedAmt > 0
-                    ? { label: 'Claimed', value: claimedAmt, format: 'inr' as const, hint: requestsSub(closed), active: packActive('amount'), onClick: () => handleTravelPackClick(section.kind, 'amount') }
+                    ? { label: 'Claimed', value: claimedAmt, format: 'inr' as const, hint: requestsSub(closed), icon: Receipt, styleIndex: 1, active: packActive('amount'), onClick: () => handleTravelPackClick(section.kind, 'amount') }
                     : { label: 'Submitted', value: submitted, format: 'inr' as const, hint: requestsSub(total), active: packActive('amount'), onClick: () => handleTravelPackClick(section.kind, 'amount') };
                   const slaBreached = countTravelDeadlineSlaBreached(rows);
                   return (
@@ -2576,8 +3154,17 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                     themes={EMBED_KPI_THEMES}
                     styleIndex={1}
                     surface="white"
-                    active={adoptionOpen && adoptionFocus === 'all'}
-                    onClick={() => handleAdoptionClick('all')}
+                    active={usageReportOpen}
+                    onClick={() => {
+                      setKpiFocus(null);
+                      setTravelPackFocus(null);
+                      setAdoptionOpen(false);
+                      setRecordsStatus('all');
+                      setUsageReportOpen(true);
+                      window.setTimeout(() => {
+                        document.getElementById(TRAVEL_USAGE_REPORT_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }, 40);
+                    }}
                   />
                   <EmbedKpiCard
                     label="Signed in today"
@@ -2601,6 +3188,21 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                     onClick={() => handleAdoptionClick('today')}
                   />
                 </div>
+                {usageReportOpen ? (
+                  <TravelUserUsageReport
+                    people={uniqueUsagePeople(usageReportPeople)}
+                    records={kpiRecords}
+                    description="Who used the app on the day and each person's expense claims. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
+                    roleFallback="Expense user"
+                    filePrefix="expense-user-usage"
+                    usedLabel="Used the app"
+                    unusedLabel="Not used"
+                    initialFilter="everyone"
+                    isOverdue={isEmsSlaBreached}
+                    taskCards
+                    describeOpenTask={emsUsageTask}
+                  />
+                ) : null}
                 <NeFinanceProcessCard
                   title="Claims"
                   hint="Amount and claim count from filtered records — click a cell to filter the table"
@@ -2610,7 +3212,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                     { label: 'Total submitted', value: amountTotals.all, format: 'inr', hint: claimsSub(kpiTotal), active: kpiFocus === 'total', onClick: () => handleKpiClick('total') },
                     { label: 'Pending review', value: amountTotals.open, format: 'inr', hint: claimsSub(kpiOpen), active: kpiFocus === 'open', onClick: () => handleKpiClick('open') },
                     { label: 'Approved', value: amountTotals.closed, format: 'inr', hint: claimsSub(kpiClosed), active: kpiFocus === 'closed', onClick: () => handleKpiClick('closed') },
-                    { label: 'Rejected', value: amountTotals.rejected, format: 'inr', hint: claimsSub(kpiRejected), active: kpiFocus === 'rejected', onClick: () => handleKpiClick('rejected') },
+                    { label: 'Rejected', value: amountTotals.rejected, format: 'inr', hint: claimsSub(kpiRejected), icon: XCircle, active: kpiFocus === 'rejected', onClick: () => handleKpiClick('rejected') },
                   ]}
                 />
               </div>
@@ -2701,8 +3303,18 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                     themes={EMBED_KPI_THEMES}
                     styleIndex={1}
                     surface="white"
-                    active={adoptionOpen && adoptionFocus === 'all'}
-                    onClick={() => handleAdoptionClick('all')}
+                    active={usageReportOpen}
+                    onClick={() => {
+                      setKpiFocus(null);
+                      setTopIssueUsersFocus(null);
+                      setRecurringIssuesOpen(false);
+                      setAdoptionOpen(false);
+                      setRecordsStatus('all');
+                      setUsageReportOpen(true);
+                      window.setTimeout(() => {
+                        document.getElementById(TRAVEL_USAGE_REPORT_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }, 40);
+                    }}
                   />
                   <EmbedKpiCard
                     label="Signed in today"
@@ -2726,6 +3338,21 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                     onClick={() => handleAdoptionClick('today')}
                   />
                 </div>
+                {usageReportOpen ? (
+                  <TravelUserUsageReport
+                    people={usageReportPeople}
+                    records={kpiRecords}
+                    description="Who used the app on the day and each person's help desk tickets. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
+                    roleFallback="Help desk user"
+                    filePrefix="itsm-user-usage"
+                    usedLabel="Used the app"
+                    unusedLabel="Not used"
+                    initialFilter="everyone"
+                    isOverdue={itsmUsageOverdue}
+                    taskCards
+                    describeOpenTask={itsmUsageTask}
+                  />
+                ) : null}
                 {/* Row 3 — top issues by request type + recurring */}
                 <div className={neKpiSingleRowClass(3)}>
                   <EmbedKpiCard
@@ -2858,8 +3485,21 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                   themes={EMBED_KPI_THEMES}
                   styleIndex={1}
                   surface="white"
-                  active={adoptionOpen && adoptionFocus === 'all'}
-                  onClick={() => handleAdoptionClick('all')}
+                  active={(leadMode || isSolarLayout) ? usageReportOpen : adoptionOpen && adoptionFocus === 'all'}
+                  onClick={() => {
+                    if (!leadMode && !isSolarLayout) {
+                      handleAdoptionClick('all');
+                      return;
+                    }
+                    setKpiFocus(null);
+                    setSolarPackFocus(null);
+                    setAdoptionOpen(false);
+                    setRecordsStatus('all');
+                    setUsageReportOpen(true);
+                    window.setTimeout(() => {
+                      document.getElementById(TRAVEL_USAGE_REPORT_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }, 40);
+                  }}
                 />
                 <EmbedKpiCard
                   label="Signed in today"
@@ -2883,6 +3523,36 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                   onClick={() => handleAdoptionClick('today')}
                 />
               </div>
+              {leadMode && usageReportOpen ? (
+                <TravelUserUsageReport
+                  people={usageReportPeople}
+                  records={kpiRecords}
+                  description="Who used the app on the day and each person's leads. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
+                  roleFallback="Lead user"
+                  filePrefix="lead-user-usage"
+                  usedLabel="Used the app"
+                  unusedLabel="Not used"
+                  initialFilter="everyone"
+                  isOverdue={leadUsageOverdue}
+                  taskCards
+                  describeOpenTask={leadUsageTask}
+                />
+              ) : null}
+              {isSolarLayout && usageReportOpen ? (
+                <TravelUserUsageReport
+                  people={usageReportPeople}
+                  records={kpiRecords}
+                  description="Who used the app on the day and each person's solar claims. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
+                  roleFallback="Solar user"
+                  filePrefix="solar-user-usage"
+                  usedLabel="Used the app"
+                  unusedLabel="Not used"
+                  initialFilter="everyone"
+                  isOverdue={isSolarSlaBreached}
+                  taskCards
+                  describeOpenTask={solarUsageTask}
+                />
+              ) : null}
               {isSolarLayout ? (
                 <>
                   <NeFinanceProcessCard
@@ -2906,6 +3576,8 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                       {
                         label: 'Rejected',
                         value: solarPackCounts.operation.rejected,
+                        icon: XCircle,
+                        styleIndex: 3,
                         active: solarPackFocus?.key === 'operation' && solarPackFocus?.metric === 'rejected',
                         onClick: () => handleSolarPackClick('operation', 'rejected'),
                       },
@@ -2932,6 +3604,8 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                       {
                         label: 'Rejected',
                         value: solarPackCounts.finance.rejected,
+                        icon: XCircle,
+                        styleIndex: 3,
                         active: solarPackFocus?.key === 'finance' && solarPackFocus?.metric === 'rejected',
                         onClick: () => handleSolarPackClick('finance', 'rejected'),
                       },
@@ -2943,31 +3617,40 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
             )}
 
             {isPmLayout || isP2pLayout ? (
-            <div className={neKpiBalancedGridClass(isP2pLayout ? 3 : 4)}>
-              {!isP2pLayout ? (
-                <EmbedKpiCard
-                  label="Adoption · overall"
-                  value={adoptionOverall}
-                  suffix="%"
-                  themes={[EMBED_ADOPTION_THEME]}
-                  styleIndex={0}
-                  surface="white"
-                  active={adoptionOpen && adoptionFocus === 'ever'}
-                  onClick={() => handleAdoptionClick('ever')}
-                />
-              ) : (
+            <>
+            {!(isPmLayout && pmDashPage) ? (
+            <div className={neKpiBalancedGridClass(4)}>
+              <EmbedKpiCard
+                label="Adoption · overall"
+                value={adoptionOverall}
+                suffix="%"
+                themes={[EMBED_ADOPTION_THEME]}
+                styleIndex={0}
+                surface="white"
+                active={adoptionOpen && adoptionFocus === 'ever'}
+                onClick={() => (isPmLayout ? openPmDashPage('adoption', 'ever') : handleAdoptionClick('ever'))}
+              />
+              {isP2pLayout ? (
                 <EmbedKpiCard
                   label="Users · P2P app"
                   value={usersCardCount}
                   icon={Users}
-                  themes={[EMBED_ADOPTION_THEME]}
-                  styleIndex={0}
+                  themes={EMBED_KPI_THEMES}
+                  styleIndex={1}
                   surface="white"
-                  active={adoptionOpen && adoptionFocus === 'all'}
-                  onClick={() => handleAdoptionClick('all')}
+                  active={usageReportOpen}
+                  onClick={() => {
+                    setKpiFocus(null);
+                    setP2pPackFocus(null);
+                    setAdoptionOpen(false);
+                    setRecordsStatus('all');
+                    setUsageReportOpen(true);
+                    window.setTimeout(() => {
+                      document.getElementById(TRAVEL_USAGE_REPORT_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }, 40);
+                  }}
                 />
-              )}
-              {!isP2pLayout ? (
+              ) : (
                 <EmbedKpiCard
                   label="Users"
                   value={usersCardCount}
@@ -2975,10 +3658,10 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                   themes={EMBED_KPI_THEMES}
                   styleIndex={1}
                   surface="white"
-                  active={adoptionOpen && adoptionFocus === 'all'}
-                  onClick={() => handleAdoptionClick('all')}
+                  active={usageReportOpen}
+                  onClick={() => openPmDashPage('users')}
                 />
-              ) : null}
+              )}
               <EmbedKpiCard
                 label="Signed in today"
                 value={signedInToday}
@@ -2987,7 +3670,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                 styleIndex={2}
                 surface="white"
                 active={adoptionOpen && adoptionFocus === 'today'}
-                onClick={() => handleAdoptionClick('today')}
+                onClick={() => (isPmLayout ? openPmDashPage('signed', 'today') : handleAdoptionClick('today'))}
               />
               <EmbedKpiCard
                 label="Adoption today"
@@ -2998,9 +3681,41 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                 styleIndex={0}
                 surface="white"
                 active={adoptionOpen && adoptionFocus === 'today'}
-                onClick={() => handleAdoptionClick('today')}
+                onClick={() => (isPmLayout ? openPmDashPage('adoption', 'today') : handleAdoptionClick('today'))}
               />
             </div>
+            ) : null}
+            {isP2pLayout && usageReportOpen ? (
+              <TravelUserUsageReport
+                people={usageReportPeople}
+                records={kpiRecords}
+                description="Who used the app on the day and each person's purchase orders. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
+                roleFallback="P2P user"
+                filePrefix="p2p-user-usage"
+                usedLabel="Used the app"
+                unusedLabel="Not used"
+                initialFilter="everyone"
+                isOverdue={p2pUsageOverdue}
+                taskCards
+                describeOpenTask={p2pUsageTask}
+              />
+            ) : null}
+            {isPmLayout && usageReportOpen ? (
+              <TravelUserUsageReport
+                people={usageReportPeople}
+                records={kpiRecords}
+                description="Who used the app on the day and each person's project tasks. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
+                roleFallback="Project user"
+                filePrefix="pm-user-usage"
+                usedLabel="Used the app"
+                unusedLabel="Not used"
+                initialFilter="everyone"
+                isOverdue={pmUsageOverdue}
+                taskCards
+                describeOpenTask={pmUsageTask}
+              />
+            ) : null}
+            </>
             ) : null}
 
             {itsmCompanyMode ? (
@@ -3054,7 +3769,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                 travelMode
                   ? `tv-${travelPackFocus?.key || 'all'}-${travelPackFocus?.metric || recordsStatus}`
                   : isSolarLayout
-                    ? `sl-${solarPackFocus?.key || 'all'}-${solarPackFocus?.metric || recordsStatus}`
+                    ? `sl-${solarPackFocus?.key || 'all'}-${solarPackFocus?.metric || kpiFocus || recordsStatus}`
                     : isPmLayout
                       ? `pm-${pmPackFocus?.key || 'all'}-${pmPackFocus?.metric || recordsStatus}`
                       : isP2pLayout
@@ -3063,7 +3778,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                           ? `itsm-${entity}-${company}-${topIssueUsersFocus || 'all'}-${recordsRequester || 'all'}-${ticketIssueFocus?.key || 'all'}-${topIssueDrillMetric || kpiFocus || 'all'}-${recordsStatus}`
                           : 'records'
               }
-              inventory={tableInventory}
+              inventory={pmCardRows ?? solarCardRows ?? tableInventory}
               columns={
                 itsmCompanyMode
                   ? ITSM_CEO_RECORD_COLUMNS
@@ -3094,8 +3809,8 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                   ? topIssueUsersFocus
                   : null
               }
-              dateFrom={recurringMonthFocus?.from || resolvedDates.from || undefined}
-              dateTo={recurringMonthFocus?.to || resolvedDates.to || undefined}
+              dateFrom={(pmCardRows || solarCardRows) ? undefined : (recurringMonthFocus?.from || resolvedDates.from || undefined)}
+              dateTo={(pmCardRows || solarCardRows) ? undefined : (recurringMonthFocus?.to || resolvedDates.to || undefined)}
               todayKind={todayKind}
               itsmCompanyMode={itsmCompanyMode}
               travelMode={travelMode}
@@ -3115,7 +3830,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
               p2pMode={isP2pLayout}
               leadSlaFocus={leadMode && kpiFocus === 'sla_breached' ? 'breached' : null}
               leadMode={leadMode}
-              leadWebsiteMode={false}
+              leadWebsiteMode={leadMode}
               activityDates={recurringMonthFocus ? false : activityDates}
               filterAnimating={false}
               inventoryLoading={inventoryLoading}

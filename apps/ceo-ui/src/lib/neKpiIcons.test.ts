@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { iconForNeKpi, resolveNeAppKind } from './neKpiIcons';
 import {
   Ban,
+  CalendarCheck,
+  Receipt,
+  XCircle,
   CalendarPlus,
   FolderKanban,
   Inbox,
@@ -39,5 +42,17 @@ describe('iconForNeKpi', () => {
     expect(iconForNeKpi('solar', 'Total items', 0)).toBe(Sun);
     expect(iconForNeKpi('lead', 'Total items', 0)).toBe(Target);
     expect(iconForNeKpi('expense', 'Total items', 0)).toBe(Receipt);
+    expect(iconForNeKpi('expense', 'Rejected', 3)).toBe(XCircle);
+    expect(iconForNeKpi('expense', 'Claims Rejected', 3)).toBe(XCircle);
+    expect(iconForNeKpi('expense', 'SLA Breached', 3)).toBe(Ban);
+    expect(iconForNeKpi('lead', 'Rejected', 3)).toBe(XCircle);
+    expect(iconForNeKpi('lead', 'SLA Breached', 3)).toBe(Ban);
+    expect(iconForNeKpi('solar', 'Rejected', 3)).toBe(XCircle);
+    expect(iconForNeKpi('solar', 'SLA Breached', 3)).toBe(Ban);
+    expect(iconForNeKpi('travel', 'Rejected', 3)).toBe(XCircle);
+    expect(iconForNeKpi('travel', 'Booked', 3)).toBe(CalendarCheck);
+    expect(iconForNeKpi('travel', 'Claimed', 3)).toBe(Receipt);
+    expect(iconForNeKpi('itsm', 'Rejected', 3)).toBe(XCircle);
+    expect(iconForNeKpi('itsm', 'SLA Breached', 3)).toBe(Ban);
   });
 });

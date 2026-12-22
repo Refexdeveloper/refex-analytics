@@ -12,6 +12,7 @@ const { isDatabaseConfigured, withPoolClient } = require('../lib/db');
 const { DEFAULT_REPORT_TIMEZONE } = require('../lib/reportTimezone');
 const { loadApplicationDashboard } = require('../lib/appDashboard');
 const { loadApplicationRecords } = require('../lib/appRecords');
+const { loadRecordWorkflowTimeline } = require('../lib/workflowProgress');
 const { isP2pApplication } = require('../lib/p2pDashboard');
 
 const router = express.Router();
@@ -127,6 +128,22 @@ router.get('/application/:applicationId', async (req, res) => {
       return fail(res, req.correlationId, 'APP_DASHBOARD_TIMEOUT', 'App dashboard timed out', 504, true);
     }
     return fail(res, req.correlationId, 'APP_DASHBOARD_FAILED', err.message, 500, true);
+  }
+});
+
+/** Kissflow progress for the horizontal workflow stepper. */
+router.get('/records/:instanceId/timeline', async (req, res) => {
+  const environment = normalizeEnvironment(req.query.environment);
+  const instanceId = String(req.params.instanceId || '').trim();
+  const processId = String(req.query.process_id || '').trim();
+  if (!instanceId) {
+    return fail(res, req.correlationId, 'INSTANCE_ID_REQUIRED', 'instanceId is required', 400);
+  }
+  try {
+    const payload = await loadRecordWorkflowTimeline({ environment, instanceId, processId });
+    return ok(res, req.correlationId, payload);
+  } catch {
+    return ok(res, req.correlationId, { workflow: [], events: [], warning: 'TIMELINE_UNAVAILABLE' });
   }
 });
 

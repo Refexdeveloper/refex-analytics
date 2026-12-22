@@ -13,6 +13,10 @@ import {
   type P2pInsight,
   type P2pWorkflowStep,
 } from '@/lib/p2pWorkflow';
+import { apiV1Fetch } from '@/services/backendApi';
+import { presentWorkflowTrail, stampWorkflowTimeline, workflowRequestClock, type WorkflowTrailEvent } from '@/lib/workflowTimeline';
+import { WorkflowStatusHeading } from '@/components/feature/WorkflowStepClock';
+import { WorkflowTrail } from '@/components/feature/WorkflowTrail';
 
 type Props = {
   row: AppRecordRow | null;
@@ -28,7 +32,7 @@ function detailFields(row: AppRecordRow): Array<{ label: string; value: string; 
   const status = p2pStatusLabel(row);
   const amount = row.amount == null || row.amount === '' ? '—' : formatInr(Number(row.amount));
   return [
-    { label: 'Doc ID', value: fieldValue(row.request_id || p2pDocumentId(row)) },
+    { label: 'PR No.', value: fieldValue(row.request_id || p2pDocumentId(row)) },
     { label: 'Type', value: fieldValue(row.subject) },
     { label: 'Requester', value: fieldValue(row.requested_by) },
     { label: 'Status', value: status, pill: status !== '—' },
@@ -52,8 +56,15 @@ function stepTone(step: P2pWorkflowStep): { dot: string; text: string } {
   return { dot: 'border-slate-300 bg-white', text: 'text-slate-400' };
 }
 
+type P2pTimeline = {
+  workflow?: Array<{ name?: string; assignee?: string; status?: string; state?: string }>;
+  events?: WorkflowTrailEvent[];
+};
+
 export default function P2pWorkflowDialog({ row, onClose }: Props) {
   const [insight, setInsight] = useState<P2pInsight | null>(null);
+  const [apiSteps, setApiSteps] = useState<P2pTimeline['workflow'] | null>(null);
+  const [events, setEvents] = useState<WorkflowTrailEvent[] | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -95,6 +106,30 @@ export default function P2pWorkflowDialog({ row, onClose }: Props) {
 
   useEffect(() => {
     if (!row) return undefined;
+    const instanceId = String(row.id || '').trim();
+    if (!instanceId) return undefined;
+    let cancelled = false;
+    setApiSteps(null);
+    setEvents(null);
+    const params = new URLSearchParams({ environment: 'production' });
+    const processId = String(row.process_id || '').trim();
+    if (/^[A-Za-z0-9_]+$/.test(processId)) params.set('process_id', processId);
+    apiV1Fetch<P2pTimeline>(
+      `/dashboard/records/${encodeURIComponent(instanceId)}/timeline?${params.toString()}`,
+      { cache: 'no-store' },
+      { timeoutMs: 20000 },
+    ).then((res) => {
+      if (cancelled) return;
+      setApiSteps(res.ok && res.data?.workflow?.length ? res.data.workflow : null);
+      setEvents(res.ok && res.data?.events?.length ? res.data.events : null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [row]);
+
+  useEffect(() => {
+    if (!row) return undefined;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
     };
@@ -102,7 +137,12 @@ export default function P2pWorkflowDialog({ row, onClose }: Props) {
     return () => window.removeEventListener('keydown', onKey);
   }, [row, onClose]);
 
-  const steps = useMemo(() => (row ? buildP2pWorkflow(row, insight) : []), [row, insight]);
+  const steps = useMemo(
+    () => (row ? stampWorkflowTimeline(buildP2pWorkflow(row, insight), row, apiSteps) : []),
+    [row, insight, apiSteps],
+  );
+  const trail = useMemo(() => presentWorkflowTrail(apiSteps, events, steps, row), [apiSteps, events, steps, row]);
+  const clock = row ? workflowRequestClock(row) : { opened: '', closed: '', aging: '' };
   const headline = row ? p2pWorkflowHeadline(row, steps) : '';
 
   if (!row) return null;
@@ -130,32 +170,20 @@ export default function P2pWorkflowDialog({ row, onClose }: Props) {
         </div>
 
         <div className="px-5 py-5">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <h3 className="text-sm font-semibold text-slate-800">Workflow status</h3>
-            <span className={`text-sm font-semibold ${/rejected|cancelled|returned/i.test(headline) ? 'text-rose-600' : 'text-[#0F766E]'}`}>{headline}</span>
-          </div>
+          <WorkflowStatusHeading
+            opened={clock.opened}
+            closed={clock.closed}
+            aging={clock.aging}
+            headline={headline}
+            headlineClassName={/rejected|cancelled|returned/i.test(headline) ? 'text-rose-600' : 'text-[#0F766E]'}
+          />
           {loading ? (
             <div className="flex items-center gap-2 py-6 text-sm text-slate-500">
               <Loader2 className="h-4 w-4 animate-spin text-[#0F766E]" />
               Loading workflow…
             </div>
           ) : (
-            <div className="overflow-x-auto pb-2">
-              <div className="relative flex min-w-max gap-1 px-2">
-                <div className="absolute left-8 right-8 top-[7px] h-px bg-slate-200" />
-                {steps.map((step) => {
-                  const tone = stepTone(step);
-                  return (
-                    <div key={step.name} className="relative z-10 flex w-[7.5rem] shrink-0 flex-col items-center text-center">
-                      <span className={`h-3.5 w-3.5 rounded-full border-2 ${tone.dot}`} />
-                      <p className="mt-3 text-xs font-semibold leading-snug text-slate-800">{step.name}</p>
-                      {step.assignee ? <p className="mt-1 text-[11px] leading-snug text-slate-500">{step.assignee}</p> : null}
-                      <p className={`mt-1 text-[11px] font-medium ${tone.text}`}>{step.status}</p>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+            <WorkflowTrail steps={trail} />
           )}
 
           <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">

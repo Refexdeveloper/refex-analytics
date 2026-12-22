@@ -14,6 +14,7 @@ const { isP2pConfigured, p2pQuery } = require('./p2pReadonly');
 const { latestRunsCte } = require('./snapshotRuns');
 const {
   loadApplicationEngagementCache,
+  saveEngagementCache,
   isEngagementCacheFresh,
   hasUsableEngagementRecords,
   shouldPreferEngagementCache,
@@ -32,9 +33,11 @@ const {
   resolveKissflowCredentials,
   kissflowGetUrl,
   extractArray,
+  fetchAllProcessItems,
 } = require('./kissflowClient');
 const { classifyTicketSource, normalizeItsmPersonLabel, pickSolarStep } = require('./dashboardDisplay');
 const { projectKeyFromRaw, buildPmPortfolioFromRecords, projectKeySql } = require('./pmPortfolio');
+const { mergeProcessIds } = require('./leadScope');
 
 const ITSM_APP_ID = 'IT_Service_Management_A00';
 const ITSM_REFEX_PROCESS_ID = 'Live_IT_Service_Request_A00';
@@ -377,6 +380,47 @@ function isSolarApp(applicationId) {
   return hay.includes('solar') || hay.includes('reinvestment') || hay.includes('site_expense');
 }
 
+/** Database request id (Claim_No), not the numeric Kissflow sequence or a site name. */
+function solarDocumentId(value) {
+  const text = String(value || '').trim();
+  if (!text || text === '—' || text === '-') return '';
+  if (/^\d+$/.test(text)) return '';
+  if (/^Pk[A-Za-z0-9_-]{6,}$/.test(text)) return '';
+  if (!/[A-Za-z]/.test(text) || !/\d/.test(text)) return '';
+  return text;
+}
+
+function solarRequestIdFromRaw(raw) {
+  const formatted = solarDocumentId(pickString(raw, ['Claim_No']));
+  if (formatted) return formatted;
+  return pickString(raw, [
+    'Request_ID',
+    'Req_ID',
+    'Reimbursement_ID',
+    'Claim_ID',
+    'Expense_ID',
+    '_request_number',
+    'Request_Number',
+    'Request_Id',
+    '_id',
+  ]);
+}
+
+function solarStoredRequestIdSql(alias = 'i') {
+  const exprs = [
+    `${alias}.request_id`,
+    `${alias}.source_payload->>'Claim_No'`,
+    `${alias}.source_payload->'Claim_No'->>'Name'`,
+  ];
+  const cases = exprs.map((expr) => `CASE
+      WHEN trim(coalesce(${expr}, '')) ~ '[A-Za-z]'
+       AND trim(coalesce(${expr}, '')) ~ '[0-9]'
+       AND trim(coalesce(${expr}, '')) !~ '^Pk[A-Za-z0-9_-]{6,}$'
+      THEN NULLIF(trim(${expr}), '')
+    END`);
+  return `COALESCE(${cases.join(',\n      ')})`;
+}
+
 /** Kissflow site lookup: Side_ID.site_name_fqiW (not lookup Name "Budget Master…"). */
 function solarSiteNameFromRaw(raw) {
   if (!raw || typeof raw !== 'object') return '';
@@ -503,6 +547,25 @@ function pickAmountFromRaw(raw) {
     if (fallback == null) fallback = n;
   }
   return fallback;
+}
+
+/** Kissflow Travel Request booking amount. Total fare is a different field. */
+const TRAVEL_BOOKING_AMOUNT_KEYS = [
+  'Booking_Amount_1',
+  'Booking_Amount',
+  'FS_Booking_Amount_1',
+  'FS_Booking_Amount',
+  'MC_Total_Booking_Amount',
+];
+
+function travelBookingAmountFromRaw(raw) {
+  return pickFirstPositiveAmount(raw, TRAVEL_BOOKING_AMOUNT_KEYS);
+}
+
+function travelRequestAmount(raw, processId) {
+  if (travelProcessTitle(processId) !== 'Travel request') return pickAmountFromRaw(raw);
+  const booking = travelBookingAmountFromRaw(raw);
+  return booking == null ? null : booking;
 }
 
 function travelProcessTitle(processId) {
@@ -884,6 +947,40 @@ function pickTravelDays(raw) {
   return undefined;
 }
 
+const TRAVEL_DOC_ID = /\b[A-Z][A-Za-z0-9]*-[A-Za-z0-9_ ]+-FY\d{2}-\d+\b/;
+
+function travelDocumentNumber(raw) {
+  if (!raw || typeof raw !== 'object') return '';
+  const preferred = [
+    'Name',
+    'Request_Number',
+    'Request_No',
+    'Request_ID',
+    'Request_Id',
+    '_request_number',
+    'Title',
+    'Subject',
+  ];
+  for (const key of preferred) {
+    const match = String(pickString(raw, [key]) || '').match(TRAVEL_DOC_ID);
+    if (match) return match[0];
+  }
+  const found = [];
+  const walk = (value, key) => {
+    if (key === 'Travel_Request_ID' || key === 'Travel_Request_ID_1') return;
+    if (typeof value === 'string') {
+      const match = value.match(TRAVEL_DOC_ID);
+      if (match) found.push(match[0]);
+      return;
+    }
+    if (!value || typeof value !== 'object') return;
+    const entries = Array.isArray(value) ? value.map((item) => [key, item]) : Object.entries(value);
+    for (const [childKey, child] of entries) walk(child, childKey);
+  };
+  walk(raw, '');
+  return found[0] || '';
+}
+
 function pickLinkedTravelRequestId(raw, requestId) {
   const linked = pickString(raw, ['Travel_Request_ID']);
   if (!linked) return undefined;
@@ -981,7 +1078,69 @@ function statusBucketSql(itsm, lead = false) {
     END`;
 }
 
+function scalarEntityCode(value) {
+  if (value == null || value === '') return '';
+  if (typeof value === 'string' || typeof value === 'number') {
+    const text = String(value).trim();
+    return text && text !== '—' && text !== '-' ? text : '';
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const found = scalarEntityCode(entry);
+      if (found) return found;
+    }
+    return '';
+  }
+  if (typeof value === 'object') {
+    return scalarEntityCode(value.Code)
+      || scalarEntityCode(value.code)
+      || scalarEntityCode(value.Name)
+      || scalarEntityCode(value.name)
+      || scalarEntityCode(value.v);
+  }
+  return '';
+}
+
+/** Expense entity stored on the claim. Code wins over the display name. Company is not an entity. */
+function emsEntityTextFromRaw(raw) {
+  if (!raw || typeof raw !== 'object') return '';
+  const code = pickString(raw, [
+    'Entity_Code',
+    'EntityCode',
+    'entity_code',
+    'Company_Code',
+    'Legal_Entity_Code',
+  ]);
+  if (code) return code;
+  return scalarEntityCode(raw.Entity)
+    || scalarEntityCode(raw.entity)
+    || scalarEntityCode(raw.Employee_entity)
+    || scalarEntityCode(raw.Employee_Entity)
+    || '';
+}
+
+function emsEntityRawSql() {
+  return `COALESCE(
+    NULLIF(trim(i.source_payload->>'Entity_Code'), ''),
+    NULLIF(trim(i.source_payload->>'EntityCode'), ''),
+    NULLIF(trim(i.source_payload->>'entity_code'), ''),
+    NULLIF(trim(i.source_payload->'Entity'->>'Code'), ''),
+    NULLIF(trim(i.source_payload->'Entity'->>'code'), ''),
+    NULLIF(trim(i.source_payload->>'Entity'), ''),
+    NULLIF(trim(i.source_payload->'Entity'->>'Name'), ''),
+    NULLIF(trim(i.source_payload->>'Employee_entity'), ''),
+    NULLIF(trim(i.source_payload->'Employee_entity'->>'Code'), ''),
+    NULLIF(trim(i.source_payload->'Employee_entity'->>'Name'), ''),
+    NULLIF(trim(i.source_payload->>'Employee_Entity'), ''),
+    NULLIF(trim(i.source_payload->'Employee_Entity'->>'Name'), ''),
+    NULLIF(trim(i.entity), '')
+  )`;
+}
+
 function entityKeySql(applicationId) {
+  if (isEmsApp(applicationId)) {
+    return `lower(trim(coalesce(${emsEntityRawSql()}, '')))`;
+  }
   if (isItsmApp(applicationId)) {
     return `CASE
       WHEN i.process_id ILIKE '%extrovis%' THEN 'extrovis'
@@ -1049,6 +1208,17 @@ function entityBucketOptions(counts = {}, mode = 'refex_extrovis') {
 }
 
 function entityOptionsForApp(applicationId, counts = {}) {
+  if (isEmsApp(applicationId)) {
+    const rows = Object.entries(counts)
+      .filter(([id, count]) => String(id || '').trim() && Number(count) > 0)
+      .map(([id, count]) => ({
+        id,
+        label: String(id),
+        count: Number(count),
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'en', { sensitivity: 'base' }));
+    return [{ id: 'all', label: 'All entities', count: 0 }, ...rows];
+  }
   if (isItsmApp(applicationId)) {
     return entityBucketOptions(counts, 'refex_extrovis');
   }
@@ -1213,10 +1383,32 @@ function overlayTravelPlacesFromItems(records, items, applicationId) {
         if (!Array.isArray(next[key]) || !next[key].length) next[key] = details[key];
         continue;
       }
+      if (travel && key === 'raised_amount') {
+        const hasRaisedField = raw.Total_Raise != null || EMS_RAISED_KEYS.some((field) => raw[field] != null && raw[field] !== '');
+        if (hasRaisedField) next[key] = details[key];
+        continue;
+      }
       if (next[key] == null || next[key] === '') next[key] = details[key];
     }
     if (ems && (!next.expense_type || next.expense_type === '—')) {
       next.expense_type = pickTravelExpenseType(raw) || next.expense_type;
+    }
+    if (travel && travelProcessTitle(String(next.process_id || raw._process_id || '')) === 'Travel request') {
+      const hasBookingField = TRAVEL_BOOKING_AMOUNT_KEYS.some((field) => raw[field] != null && raw[field] !== '')
+        || raw.FS_Total_Fare_1 != null;
+      if (hasBookingField) next.amount = travelBookingAmountFromRaw(raw) ?? null;
+    }
+    if (travel && /^\d+$/.test(String(next.request_id || '').trim())) {
+      const docId = travelDocumentNumber(raw);
+      if (docId) next.request_id = docId;
+    }
+    if (ems) {
+      const companyName = emsCompanyTextFromRaw(raw);
+      if (companyName) {
+        next.company = companyName;
+        next.company_name = companyName;
+        next.assignee_company = companyName;
+      }
     }
     return next;
   });
@@ -1234,7 +1426,8 @@ async function overlaySolarWorkflowStepsFromDb(pool, environment, applicationId,
        SELECT
          i.instance_id,
          ${solarWorkflowStepSql('i')} AS workflow_step,
-         ${solarSiteNameSql('i')} AS site_name
+         ${solarSiteNameSql('i')} AS site_name,
+         ${solarStoredRequestIdSql('i')} AS db_request_id
        FROM engagement_reporting.item i
        JOIN latest l
          ON i.snapshot_run_id = l.snapshot_run_id
@@ -1251,6 +1444,7 @@ async function overlaySolarWorkflowStepsFromDb(pool, environment, applicationId,
       byId.set(id, {
         step: step && !isProcessStatusLabel(step) ? step : '',
         site,
+        requestId: solarDocumentId(row.db_request_id),
       });
     }
     if (!byId.size) return records;
@@ -1267,6 +1461,7 @@ async function overlaySolarWorkflowStepsFromDb(pool, environment, applicationId,
       if (hit.site && (!next.subject || next.subject === '—' || next.subject === '-' || next.subject === next.current_step)) {
         next.subject = hit.site;
       }
+      if (hit.requestId) next.request_id = hit.requestId;
       return next;
     });
   } catch {
@@ -1284,6 +1479,45 @@ function travelRecordNeedsDetailOverlay(row) {
   const department = String(row.department || '').trim();
   if ((from && to) || department) return false;
   return true;
+}
+
+async function overlayEmsCompaniesFromDb(pool, environment, applicationId, records) {
+  if (!isEmsApp(applicationId) || !records?.length) return records || [];
+  const ids = [...new Set(records.map((row) => String(row.id || row.instance_id || '').trim()).filter(Boolean))];
+  if (!ids.length) return records;
+  try {
+    const latest = latestRunsCte({ environmentParam: '$1', applicationIdParam: '$2', alias: 'latest' });
+    const { rows } = await pool.query(
+      `WITH ${latest}
+       SELECT i.instance_id,
+         ${emsCompanyRawSql()} AS company_name
+       FROM engagement_reporting.item i
+       JOIN latest l
+         ON i.snapshot_run_id = l.snapshot_run_id
+        AND i.process_id = l.process_id
+       WHERE i.instance_id = ANY($3::text[])`,
+      [environment, applicationId, ids],
+    );
+    const byId = new Map();
+    for (const row of rows || []) {
+      const name = String(row.company_name || '').trim();
+      if (name) byId.set(String(row.instance_id), name);
+    }
+    if (!byId.size) return records;
+    return records.map((rec) => {
+      const name = byId.get(String(rec.id || rec.instance_id || ''));
+      if (!name) return rec;
+      return {
+        ...rec,
+        company: name,
+        company_name: name,
+        assignee_company: name,
+      };
+    });
+  } catch (err) {
+    console.warn('[appRecords] expense company overlay failed:', err && err.message);
+    return records;
+  }
 }
 
 async function overlayTravelDetailsFromDb(pool, environment, applicationId, records) {
@@ -1311,6 +1545,57 @@ async function overlayTravelDetailsFromDb(pool, environment, applicationId, reco
       ...(row.source_payload && typeof row.source_payload === 'object' ? row.source_payload : {}),
     }));
     return overlayTravelPlacesFromItems(records, items, applicationId);
+  } catch {
+    return records;
+  }
+}
+
+const TRAVEL_DOC_SQL = `NULLIF(substring(%s from '([A-Z][A-Za-z0-9]*-[A-Za-z0-9_ ]+-FY[0-9]{2}-[0-9]+)'), '')`;
+
+function travelDocSql(expr) {
+  return TRAVEL_DOC_SQL.replace('%s', expr);
+}
+
+/** Replace a numeric travel request id with the formulated number, such as TRE-VRPL_Wind-FY26-014. */
+async function overlayTravelDocumentIds(pool, environment, applicationId, records) {
+  if (!isTravelApp(applicationId) || !records?.length) return records || [];
+  const ids = [...new Set(
+    records
+      .filter((row) => /^\d+$/.test(String(row.request_id || '').trim()))
+      .map((row) => String(row.id || row.instance_id || '').trim())
+      .filter(Boolean),
+  )];
+  if (!ids.length) return records;
+  try {
+    const latest = latestRunsCte({ environmentParam: '$1', applicationIdParam: '$2', alias: 'latest' });
+    const { rows } = await pool.query(
+      `WITH ${latest}
+       SELECT i.instance_id,
+         COALESCE(
+           ${travelDocSql(`COALESCE(i.source_payload->>'Name', i.source_payload->'Name'->>'Name', '')`)},
+           ${travelDocSql(`COALESCE(i.source_payload->>'Request_Number', i.source_payload->>'Request_No', i.source_payload->>'_request_number', '')`)},
+           ${travelDocSql(`COALESCE(i.source_payload->>'Request_ID', i.source_payload->>'Request_Id', '')`)},
+           ${travelDocSql(`COALESCE(i.source_payload->>'Title', i.source_payload->>'Subject', '')`)},
+           ${travelDocSql('i.source_payload::text')}
+         ) AS doc_id
+       FROM engagement_reporting.item i
+       JOIN latest l
+         ON i.snapshot_run_id = l.snapshot_run_id
+        AND i.process_id = l.process_id
+       WHERE i.instance_id = ANY($3::text[])`,
+      [environment, applicationId, ids],
+    );
+    const byId = new Map();
+    for (const row of rows || []) {
+      const id = String(row.instance_id || '').trim();
+      const docId = String(row.doc_id || '').trim();
+      if (id && docId) byId.set(id, docId);
+    }
+    if (!byId.size) return records;
+    return records.map((rec) => {
+      const docId = byId.get(String(rec.id || rec.instance_id || ''));
+      return docId ? { ...rec, request_id: docId } : rec;
+    });
   } catch {
     return records;
   }
@@ -1382,6 +1667,19 @@ async function overlayPmExpectedAtFromDb(pool, environment, applicationId, recor
   }
 }
 
+const LEAD_DEADLINE_KEYS = [
+  'Deadline',
+  'Latest_Followup_Date',
+  'latest_followup_date',
+  'ExpectedAt',
+  'Expected_At',
+  'SLA_Deadline',
+];
+
+function leadExpectedAtFromRaw(raw) {
+  return pickDateTime(raw, LEAD_DEADLINE_KEYS) || null;
+}
+
 function overlayLeadWebsiteFromItems(records, items, applicationId) {
   if (!isLeadApp(applicationId) || !items?.length) return records || [];
   const byId = new Map();
@@ -1393,13 +1691,182 @@ function overlayLeadWebsiteFromItems(records, items, applicationId) {
     const raw = byId.get(String(rec.id || rec.instance_id || rec.request_id || ''));
     if (!raw) return rec;
     const website = websiteFromRaw(raw);
+    const due = leadExpectedAtFromRaw(raw);
     return {
       ...rec,
       website: website || rec.website || rec.website_name,
       website_name: website || rec.website_name || rec.website,
       status: statusBucketFromRaw(raw, applicationId) || rec.status,
+      expected_at: rec.expected_at || due || null,
     };
   });
+}
+
+/** Fill Kissflow Deadline on cached Lead Tracker rows so the SLA column can show Breached · N days. */
+async function overlayLeadExpectedAtFromDb(pool, environment, applicationId, records) {
+  if (!isLeadApp(applicationId) || !records?.length) return records || [];
+  const needIds = [...new Set(
+    records
+      .filter((row) => !row.expected_at)
+      .map((row) => String(row.id || row.instance_id || ''))
+      .filter(Boolean),
+  )];
+  if (!needIds.length) return records;
+  try {
+    const latest = latestRunsCte({ environmentParam: '$1', applicationIdParam: '$2', alias: 'latest' });
+    const { rows } = await pool.query(
+      `WITH ${latest}
+       SELECT
+         i.instance_id,
+         COALESCE(
+           ${kissflowTsSql("i.source_payload->'Deadline'")},
+           ${kissflowTsSql("i.source_payload->'Latest_Followup_Date'")},
+           ${kissflowTsSql("i.source_payload->'latest_followup_date'")},
+           ${kissflowTsSql("i.source_payload->'ExpectedAt'")},
+           ${kissflowTsSql("i.source_payload->'Expected_At'")},
+           ${kissflowTsSql("i.source_payload->'SLA_Deadline'")}
+         ) AS expected_at,
+         COALESCE(
+           ${kissflowTsSql("i.source_payload->'_completed_at'")},
+           ${kissflowTsSql("i.source_payload->'Completed_Date'")},
+           ${kissflowTsSql("i.source_payload->'Closed_Date'")}
+         ) AS closed_at
+       FROM engagement_reporting.item i
+       JOIN latest l
+         ON i.snapshot_run_id = l.snapshot_run_id
+        AND i.process_id = l.process_id
+       WHERE i.instance_id = ANY($3::text[])`,
+      [environment, applicationId, needIds],
+    );
+    const byId = new Map();
+    for (const row of rows || []) {
+      const id = String(row.instance_id || '').trim();
+      const due = row.expected_at ? new Date(row.expected_at) : null;
+      const closed = row.closed_at ? new Date(row.closed_at) : null;
+      const expectedAt = due && !Number.isNaN(due.getTime()) ? due.toISOString() : null;
+      const closedAt = closed && !Number.isNaN(closed.getTime()) ? closed.toISOString() : null;
+      if (!id || !expectedAt) continue;
+      byId.set(id, { expected_at: expectedAt, closed_at: closedAt });
+    }
+    if (!byId.size) return records;
+    return records.map((rec) => {
+      const hit = byId.get(String(rec.id || rec.instance_id || ''));
+      if (!hit) return rec;
+      return {
+        ...rec,
+        expected_at: rec.expected_at || hit.expected_at,
+        closed_at: rec.closed_at || hit.closed_at || null,
+      };
+    });
+  } catch {
+    return records;
+  }
+}
+
+function stampLeadRowsWithDeadlines(records, byId) {
+  if (!byId?.size) return records || [];
+  return (records || []).map((rec) => {
+    const hit = byId.get(String(rec.id || rec.instance_id || ''));
+    if (!hit) return rec;
+    return {
+      ...rec,
+      expected_at: rec.expected_at || hit.expected_at || null,
+      closed_at: rec.closed_at || hit.closed_at || null,
+    };
+  });
+}
+
+const leadDeadlineRefreshAt = new Map();
+const leadDeadlineRefreshInflight = new Map();
+const LEAD_DEADLINE_REFRESH_COOLDOWN_MS = 10 * 60 * 1000;
+
+/** Cache rows for new leads omit Kissflow Deadline. Read it once and store it on the cache. */
+async function refreshLeadExpectedAtFromKissflow(pool, environment, applicationId, records) {
+  if (!isLeadApp(applicationId) || !records?.length) return records || [];
+  const missing = records.filter((row) => !row.expected_at).length;
+  if (missing < 20) return records;
+  const key = `${environment}:${applicationId}`;
+  const last = leadDeadlineRefreshAt.get(key) || 0;
+  if (Date.now() - last < LEAD_DEADLINE_REFRESH_COOLDOWN_MS && !leadDeadlineRefreshInflight.has(key)) {
+    return records;
+  }
+  if (!leadDeadlineRefreshInflight.has(key)) {
+    leadDeadlineRefreshInflight.set(key, pullLeadDeadlines(pool, environment, applicationId));
+  }
+  let byId = new Map();
+  let failed = false;
+  try {
+    byId = await leadDeadlineRefreshInflight.get(key);
+  } catch {
+    failed = true;
+    byId = new Map();
+  } finally {
+    leadDeadlineRefreshInflight.delete(key);
+  }
+  if (!failed) leadDeadlineRefreshAt.set(key, Date.now());
+  return stampLeadRowsWithDeadlines(records, byId);
+}
+
+async function pullLeadDeadlines(pool, environment, applicationId) {
+  const appResult = await pool.query(
+    `SELECT a.source_payload, acc.kissflow_account_id AS account_kissflow_id
+     FROM engagement_reporting.application a
+     LEFT JOIN engagement_reporting.account acc
+       ON acc.account_id = NULLIF(a.source_payload->>'account_id', '')::uuid
+     WHERE a.environment = $1 AND a.application_id = $2 AND a.is_current = true
+     LIMIT 1`,
+    [environment, applicationId],
+  );
+  const appRow = appResult.rows[0];
+  if (!appRow) return new Map();
+  const payload = appRow.source_payload || {};
+  const accountId = payload.kissflow_account_id
+    || appRow.account_kissflow_id
+    || (environment === 'production' ? 'AcCMptlq60zH' : null);
+  if (!accountId) return new Map();
+  const processResult = await pool.query(
+    `SELECT process_id FROM engagement_reporting.process
+     WHERE environment = $1 AND application_id = $2 AND is_current = true`,
+    [environment, applicationId],
+  );
+  const processIds = mergeProcessIds(
+    applicationId,
+    processResult.rows.map((row) => row.process_id).filter(Boolean),
+  );
+  if (!processIds.length) return new Map();
+  const credentials = await resolveKissflowCredentials(environment);
+  const byId = new Map();
+  for (const processId of processIds) {
+    const items = await fetchAllProcessItems({ environment, accountId, processId, credentials });
+    for (const raw of items || []) {
+      const id = pickString(raw, ['_id', 'Id', 'id']);
+      const expectedAt = leadExpectedAtFromRaw(raw);
+      if (!id || !expectedAt) continue;
+      const closedAt = pickDateTime(raw, ['_completed_at', '_closed_at', 'Completed_Date', 'Closed_Date']);
+      byId.set(id, { expected_at: expectedAt, closed_at: closedAt });
+    }
+  }
+  if (!byId.size) return byId;
+  try {
+    const prev = await loadApplicationEngagementCache(pool, environment, applicationId);
+    if (Array.isArray(prev?.records) && prev.records.length) {
+      await saveEngagementCache(pool, {
+        environment,
+        applicationId,
+        payload: {
+          fetched_at: prev.fetched_at,
+          snapshot_at: prev.snapshot_at || prev.fetched_at,
+          data_source: prev.data_source || 'live',
+          items: prev.items || [],
+          totals: prev.totals || {},
+          records: stampLeadRowsWithDeadlines(prev.records, byId),
+        },
+      });
+    }
+  } catch {
+    /* the response can still carry the deadlines for this request */
+  }
+  return byId;
 }
 
 function enrichRecordsWithAssigneeCompany(records, users, { skipAssigneeStamp = false } = {}) {
@@ -1512,6 +1979,7 @@ function columnsForApp(applicationId) {
       { id: 'entity', label: 'Entity' },
       { id: 'website', label: 'Website' },
       { id: 'created_at', label: 'Created' },
+      { id: 'sla', label: 'SLA' },
     ];
   }
   if (isEmsApp(applicationId)) {
@@ -2570,6 +3038,80 @@ function extractItsmDepartmentFromRaw(raw) {
   return departmentFromKissflowRaw(raw, { itsm: true });
 }
 
+function kissflowFieldName(value) {
+  if (value == null || value === '') return '';
+  if (typeof value === 'string' || typeof value === 'number') {
+    const text = String(value).trim();
+    return text && text !== '—' && text !== '-' ? text : '';
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const found = kissflowFieldName(entry);
+      if (found) return found;
+    }
+    return '';
+  }
+  if (typeof value !== 'object') return '';
+  if (value.v != null && value.v !== value) {
+    const fromV = kissflowFieldName(value.v);
+    if (fromV) return fromV;
+  }
+  return kissflowFieldName(value.Name)
+    || kissflowFieldName(value.name)
+    || kissflowFieldName(value.Value)
+    || kissflowFieldName(value.value)
+    || '';
+}
+
+/** Expense company name. These fields only — never Entity. */
+function emsCompanyTextFromRaw(raw) {
+  if (!raw || typeof raw !== 'object') return '';
+  const keys = [
+    'Company__SCIM',
+    'Company',
+    'Legal_Entity',
+    'Legal_Entity_Name',
+    'Organisation',
+    'Organization',
+    'Created_by_Company',
+    'Creator_Company',
+    'Company_Name',
+    'Company Name',
+    'REFEX_COMPANY_NAME_1',
+  ];
+  for (const key of keys) {
+    const found = kissflowFieldName(raw[key]);
+    if (found) return found;
+  }
+  return '';
+}
+
+function emsCompanyRawSql() {
+  const fields = [
+    'Company__SCIM',
+    'Company',
+    'Legal_Entity',
+    'Legal_Entity_Name',
+    'Organisation',
+    'Organization',
+    'Created_by_Company',
+    'Creator_Company',
+    'Company_Name',
+    'REFEX_COMPANY_NAME_1',
+  ];
+  const parts = [];
+  for (const field of fields) {
+    const key = field.replace(/'/g, "''");
+    parts.push(`NULLIF(trim(i.source_payload->>'${key}'), '')`);
+    parts.push(`NULLIF(trim(i.source_payload->'${key}'->>'Name'), '')`);
+    parts.push(`NULLIF(trim(i.source_payload->'${key}'->>'name'), '')`);
+    parts.push(`NULLIF(trim(i.source_payload->'${key}'->'v'->>'Name'), '')`);
+    parts.push(`NULLIF(trim(i.source_payload->'${key}'->'v'->>'name'), '')`);
+    parts.push(`NULLIF(trim(i.source_payload->'${key}'->0->>'Name'), '')`);
+  }
+  return `COALESCE(${parts.join(',\n           ')})`;
+}
+
 function companyTextFromRaw(raw, applicationId) {
   if (isItsmApp(applicationId)) {
     const fromLookup = extractItsmCompanyNameFromRaw(raw);
@@ -2657,6 +3199,9 @@ function entityKeyFromRaw(raw, applicationId, processId) {
   if (isTravelApp(applicationId)) {
     const ent = entityTextFromRaw(raw).toLowerCase();
     return ent.includes('venwind') ? 'venwind' : 'refex';
+  }
+  if (isEmsApp(applicationId)) {
+    return emsEntityTextFromRaw(raw).toLowerCase();
   }
   const text = companyTextFromRaw(raw, applicationId) || entityTextFromRaw(raw);
   const resolved = resolveCompanyIdFromText(text);
@@ -2748,21 +3293,11 @@ function buildLiveRecordRows(allItems, applicationId) {
           ? pickString(raw, ['Task_ID_Formulated', 'Task_ID', 'Sub_Task_ID', 'Task_Id', '_request_number', 'Request_ID', '_id'])
           : pickString(raw, ['Project_ID_Formulated', 'Project_ID', 'Project_Id', '_request_number', 'Request_ID', '_id']))
         : travel
-          ? pickString(raw, ['Request_ID', 'Request_Id', 'Request_Number', 'Travel_Request_ID', 'Travel_Request_ID_1', 'Advance_Request_ID', 'Request_No', '_request_number'])
+          ? (travelDocumentNumber(raw) || pickString(raw, ['Request_ID', 'Request_Id', 'Request_Number', 'Travel_Request_ID', 'Travel_Request_ID_1', 'Advance_Request_ID', 'Request_No', '_request_number']))
           : lead
             ? pickString(raw, ['Lead_ID', 'Lead_Id', 'Lead_Number', '_request_number', '_id'])
             : solar
-              ? pickString(raw, [
-                'Request_ID',
-                'Req_ID',
-                'Reimbursement_ID',
-                'Claim_ID',
-                'Expense_ID',
-                '_request_number',
-                'Request_Number',
-                'Request_Id',
-                '_id',
-              ])
+              ? solarRequestIdFromRaw(raw)
               : ems
                 ? pickString(raw, ['Expense_ID', 'Exp_ID', 'Expense_Id', '_request_number', 'Request_ID'])
                 : pickString(raw, ['_request_number', 'Request_Number', 'Request_ID', 'Request_Id', 'Ticket_ID', 'Ticket_Number'])
@@ -2801,7 +3336,12 @@ function buildLiveRecordRows(allItems, applicationId) {
                 : (pickString(raw, ['Subject', 'Title', 'Summary', 'Description']) || pickCurrentStep(raw) || processId || '—');
     const closedBy = itsm ? (closer.closed_by || undefined) : undefined;
     // ITSM Entity filter = Kissflow Employee_entity / lookup (Adrenalin), else process Entity.
-    const entityText = itsm ? extractItsmEntityFromRaw(raw) : entityTextFromRaw(raw);
+    const entityText = itsm
+      ? extractItsmEntityFromRaw(raw)
+      : ems
+        ? emsEntityTextFromRaw(raw)
+        : entityTextFromRaw(raw);
+    const emsCompany = ems ? emsCompanyTextFromRaw(raw) : '';
     const companyText = companyTextFromRaw(raw, applicationId);
     const solarEntityDisplay = solar
       ? (
@@ -2822,7 +3362,7 @@ function buildLiveRecordRows(allItems, applicationId) {
         || resolveCompanyIdFromText(entityKey)
         || null
       );
-    const entityDisplay = itsm
+    const entityDisplay = itsm || ems
       ? (entityText || '')
       : (
         (solar ? solarEntityDisplay : entityText)
@@ -2850,15 +3390,15 @@ function buildLiveRecordRows(allItems, applicationId) {
       entity: entityDisplay,
       employee_entity: itsm && entityDisplay ? entityDisplay : undefined,
       entity_key: entityKey,
-      company: itsm ? companyText : (companyText || entityDisplay),
+      company: itsm ? companyText : ems ? emsCompany : (companyText || entityDisplay),
       company_key: companyKey || undefined,
-      company_name: itsm ? companyText : (companyText || entityDisplay || undefined),
+      company_name: itsm ? companyText : ems ? (emsCompany || undefined) : (companyText || entityDisplay || undefined),
       website: website || undefined,
       website_name: website || undefined,
       current_step: (solar ? pickSolarStep(raw, pickCurrentStep(raw)) : pickCurrentStep(raw))
         || (solar ? '' : String(raw?._status || '')),
       created_at: created,
-      amount: (travel || ems) ? pickAmountFromRaw(raw) : undefined,
+      amount: travel ? travelRequestAmount(raw, processId) : (ems ? pickAmountFromRaw(raw) : undefined),
       trip_type: tripType,
       from_city: fromCity,
       to_city: toCity,
@@ -2903,6 +3443,8 @@ function buildLiveRecordRows(allItems, applicationId) {
         ? (pickDateTime(raw, ITSM_EXPECTED_AT_KEYS) || null)
         : ems
           ? (emsDetails.expected_at || pickDateTime(raw, ['Deadline', 'ExpectedAt', 'Expected_At']) || null)
+          : lead
+            ? (leadExpectedAtFromRaw(raw) || null)
           : solar
             ? (pickDateTime(raw, ['Deadline', 'ExpectedAt', 'Expected_At', 'SLA_Deadline']) || null)
           : pm
@@ -3131,10 +3673,14 @@ async function loadKissflowRecords(pool, {
           applicationId,
         ),
         cache.items || [],
-        { skipAssigneeStamp: itsm },
+        { skipAssigneeStamp: itsm || isEmsApp(applicationId) },
       );
       all = await overlayTravelDetailsFromDb(pool, environment, applicationId, all);
+      all = await overlayEmsCompaniesFromDb(pool, environment, applicationId, all);
+      all = await overlayTravelDocumentIds(pool, environment, applicationId, all);
       all = await overlayPmExpectedAtFromDb(pool, environment, applicationId, all);
+      all = await overlayLeadExpectedAtFromDb(pool, environment, applicationId, all);
+      all = await refreshLeadExpectedAtFromKissflow(pool, environment, applicationId, all);
       all = await overlaySolarWorkflowStepsFromDb(pool, environment, applicationId, all);
       if (isTravelApp(applicationId)) {
         all = applyTravelRoutePolicyMetrics(all);
@@ -3418,7 +3964,9 @@ classified AS (
       NULLIF(trim(i.source_payload->'Entity'->>'Name'), ''),
       NULLIF(trim(i.entity), '')
     )`
-    : `COALESCE(
+    : isEmsApp(applicationId)
+      ? emsEntityRawSql()
+      : `COALESCE(
       NULLIF(trim(i.source_payload->>'Entity'), ''),
       NULLIF(trim(i.source_payload->'Entity'->>'Name'), ''),
       NULLIF(trim(i.source_payload->>'Company'), ''),
@@ -3433,6 +3981,8 @@ classified AS (
     (${itsmLookupDepartmentSql()}) AS department_raw,
     NULLIF(trim(i.source_payload->>'Website_and_form'), '') AS website_raw,
     COALESCE(
+      ${isSolarApp(applicationId) ? `${solarStoredRequestIdSql('i')},` : ''}
+      ${isTravelApp(applicationId) ? `${travelDocSql(`COALESCE(i.source_payload->>'Name', i.source_payload->'Name'->>'Name', '')`)}, ${travelDocSql('i.source_payload::text')},` : ''}
       NULLIF(trim(i.source_payload->>'Task_ID_Formulated'), ''),
       NULLIF(trim(i.source_payload->>'Project_ID_Formulated'), ''),
       NULLIF(trim(i.source_payload->>'Task_ID'), ''),
@@ -3521,6 +4071,8 @@ classified AS (
       ${kissflowTsSql("i.source_payload->'End_Date'")},
       ${kissflowTsSql("i.source_payload->'fetch_End_date'")},
       ${kissflowTsSql("i.source_payload->'Deadline'")},
+      ${kissflowTsSql("i.source_payload->'Latest_Followup_Date'")},
+      ${kissflowTsSql("i.source_payload->'latest_followup_date'")},
       ${kissflowTsSql("i.source_payload->'ExpectedAt'")},
       ${kissflowTsSql("i.source_payload->'Expected_At'")},
       ${kissflowTsSql("i.source_payload->'SLA_ExpectedAt'")}
@@ -3701,7 +4253,13 @@ SELECT
               project_key: it.project_key || undefined,
             }, { itsm: true });
           }
-          const companyKey = resolveCompanyIdFromText(entityRaw) || resolveCompanyIdFromText(entityKey) || undefined;
+          const companyText = ems
+            ? emsCompanyTextFromRaw(it.source_payload || {})
+            : entityDisplay;
+          const companyKey = resolveCompanyIdFromText(companyText)
+            || resolveCompanyIdFromText(entityRaw)
+            || resolveCompanyIdFromText(entityKey)
+            || undefined;
           const website = String(it.website_raw || '').trim();
           const details = travel
             ? travelDetailFieldsFromRaw(it.source_payload || {}, it.request_id)
@@ -3717,7 +4275,8 @@ SELECT
             id: String(it.instance_id || it.request_id),
             entity: entityDisplay,
             entity_key: entityKey,
-            company: entityDisplay,
+            company: companyText,
+            company_name: companyText,
             company_key: companyKey,
             website: website || undefined,
             website_name: website || undefined,
@@ -3751,10 +4310,20 @@ async function loadP2pRecords({
   const entityFilter = String(entity || 'all').trim();
   const requesterFilter = String(requester || '').trim().toLowerCase();
 
-  const userCols = await p2pQuery(
-    `SELECT column_name FROM information_schema.columns
-     WHERE table_schema = DATABASE() AND table_name = 'users'`,
-  );
+  const [userCols, prCols, poCols] = await Promise.all([
+    p2pQuery(
+      `SELECT column_name FROM information_schema.columns
+       WHERE table_schema = DATABASE() AND table_name = 'users'`,
+    ),
+    p2pQuery(
+      `SELECT column_name FROM information_schema.columns
+       WHERE table_schema = DATABASE() AND table_name = 'purchase_requests'`,
+    ),
+    p2pQuery(
+      `SELECT column_name FROM information_schema.columns
+       WHERE table_schema = DATABASE() AND table_name = 'purchase_orders'`,
+    ),
+  ]);
   const uc = new Set((userCols || []).map((c) => String(c.column_name || c.COLUMN_NAME || '').toLowerCase()).filter(Boolean));
   const nameCol = ['full_name', 'display_name', 'user_name', 'username', 'name', 'employee_name']
     .find((c) => uc.has(c));
@@ -3775,9 +4344,19 @@ async function loadP2pRecords({
     ? `AND po.entity_id = ${Number(entityFilter) || 0}`
     : '';
 
+  const prColumnNames = new Set((prCols || []).map((c) => String(c.column_name || c.COLUMN_NAME || '').toLowerCase()));
+  const poColumnNames = new Set((poCols || []).map((c) => String(c.column_name || c.COLUMN_NAME || '').toLowerCase()));
+  const prNumberCol = ['pr_number', 'request_number', 'pr_no', 'document_number', 'doc_number', 'reference_no']
+    .find((name) => prColumnNames.has(name));
+  const poNumberCol = ['po_number', 'order_number', 'po_no', 'document_number', 'doc_number']
+    .find((name) => poColumnNames.has(name));
+  const prNumberSql = prNumberCol ? `NULLIF(TRIM(CAST(pr.\`${prNumberCol}\` AS CHAR)), '')` : 'NULL';
+  const poNumberSql = poNumberCol ? `NULLIF(TRIM(CAST(po.\`${poNumberCol}\` AS CHAR)), '')` : 'NULL';
+
   const prRows = await p2pQuery(
     `SELECT
        pr.id,
+       ${prNumberSql} AS doc_number,
        pr.status,
        pr.entity_id,
        pr.total_amount AS amount,
@@ -3790,6 +4369,7 @@ async function loadP2pRecords({
   const poRows = await p2pQuery(
     `SELECT
        po.id,
+       ${poNumberSql} AS doc_number,
        po.status,
        po.entity_id,
        po.grand_total AS amount,
@@ -3822,7 +4402,7 @@ async function loadP2pRecords({
   let merged = [
     ...(prRows || []).map((r) => ({
       id: `PR-${r.id}`,
-      request_id: String(r.id),
+      request_id: String(r.doc_number || r.id),
       subject: 'Purchase Requisition',
       assigned_to: '—',
       requested_by: String(r.requester_name || `User ${r.id}`),
@@ -3837,7 +4417,7 @@ async function loadP2pRecords({
     })),
     ...(poRows || []).map((r) => ({
       id: `PO-${r.id}`,
-      request_id: String(r.id),
+      request_id: String(r.doc_number || r.id),
       subject: 'Purchase Order',
       assigned_to: '—',
       requested_by: String(r.requester_name || `User ${r.id}`),
@@ -3934,6 +4514,7 @@ module.exports = {
   loadKissflowRecords,
   loadP2pRecords,
   buildLiveRecordRows,
+  stampLeadRowsWithDeadlines,
   serializeRecordItem,
   travelPlaceFieldsFromRaw,
   travelDetailFieldsFromRaw,
@@ -3958,4 +4539,5 @@ module.exports = {
   isPmApp,
   buildPmPortfolioFromRecords,
   pickAmountFromRaw,
+  travelBookingAmountFromRaw,
 };

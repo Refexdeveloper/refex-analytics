@@ -4,6 +4,19 @@ import { displayWhen, formatInr, isBlankDash } from '@/lib/dashboardEmpty';
 
 export type TravelPackKind = 'booking' | 'advance' | 'expense';
 
+const TRAVEL_DOC_ID = /\b[A-Z][A-Za-z0-9]*-[A-Za-z0-9_ ]+-FY\d{2}-\d+\b/;
+
+/** Request ID column — TRE-VRPL_Wind-FY26-014 instead of a numeric id. */
+export function travelPublicId(row: AppRecordRow): string {
+  const fields = [row.request_id, row.subject, row.linked_request_id, row.Name, row.name, row.Title, row.title];
+  for (const value of fields) {
+    const match = String(value ?? '').match(TRAVEL_DOC_ID);
+    if (match) return match[0];
+  }
+  const raw = String(row.request_id ?? '').trim();
+  return raw || '—';
+}
+
 const TRAVEL_SHARED_COLUMNS: AppRecordColumn[] = [
   { id: 'request_id', label: 'Request ID' },
   { id: 'requested_by', label: 'Requestor' },
@@ -22,6 +35,7 @@ export const TRAVEL_DASH_COLUMNS: AppRecordColumn[] = [
   ...TRAVEL_SHARED_COLUMNS,
   { id: 'amount', label: 'Booking amount' },
   { id: 'process_id', label: 'Process' },
+  { id: 'sla', label: 'SLA' },
   ...TRAVEL_TAIL_COLUMNS,
 ];
 
@@ -47,6 +61,7 @@ export const TRAVEL_ADVANCE_COLUMNS: AppRecordColumn[] = [
   ...TRAVEL_SHARED_COLUMNS,
   { id: 'amount', label: 'Advance amount' },
   { id: 'linked_request_id', label: 'Linked request' },
+  { id: 'sla', label: 'SLA' },
   ...TRAVEL_TAIL_COLUMNS,
 ];
 
@@ -56,6 +71,7 @@ export const TRAVEL_EXPENSE_COLUMNS: AppRecordColumn[] = [
   { id: 'raised_amount', label: 'Raised amount' },
   { id: 'amount', label: 'Claim amount' },
   { id: 'expense_date', label: 'Expense date' },
+  { id: 'sla', label: 'SLA' },
   ...TRAVEL_TAIL_COLUMNS,
 ];
 
@@ -68,29 +84,20 @@ export function travelColumnsForPack(pack: TravelPackKind | null | undefined): A
 
 const TRAVEL_ALWAYS_COLUMNS = new Set(TRAVEL_DASH_COLUMNS.map((col) => col.id));
 const TRAVEL_REQUEST_ALWAYS = new Set(TRAVEL_REQUEST_COLUMNS.map((col) => col.id));
-const TRAVEL_ADVANCE_ALWAYS = new Set(['request_id', 'requested_by', 'assigned_to', 'company_name', 'amount', 'status', 'created_at']);
-const TRAVEL_EXPENSE_ALWAYS = new Set(['request_id', 'requested_by', 'assigned_to', 'company_name', 'raised_amount', 'amount', 'status', 'created_at']);
-
-export function isTravelAdvanceProcess(processId: unknown): boolean {
-  const process = String(processId || '').toLowerCase();
-  return /advance_payment|travel advance|advance_payment_request/.test(process);
-}
-
-export function isTravelExpenseProcess(processId: unknown): boolean {
-  const process = String(processId || '').toLowerCase();
-  return /expense_management|travel expense|amount claimed/.test(process)
-    || (process.includes('expense') && !/advance/.test(process));
-}
+const TRAVEL_ADVANCE_ALWAYS = new Set(['request_id', 'requested_by', 'assigned_to', 'company_name', 'amount', 'sla', 'status', 'created_at']);
+const TRAVEL_EXPENSE_ALWAYS = new Set(['request_id', 'requested_by', 'assigned_to', 'company_name', 'raised_amount', 'amount', 'sla', 'status', 'created_at']);
 
 export function isTravelBookingRow(row: AppRecordRow): boolean {
   const process = String(row.process_id || row.subject || '').toLowerCase();
-  if (isTravelAdvanceProcess(process) || isTravelExpenseProcess(process)) return false;
+  if (/advance_payment|travel advance|expense_management|travel expense/.test(process)) return false;
   if (/travel_management|travel booking|travel request/.test(process)) return true;
   return !process;
 }
 
 export function isTravelExpenseRow(row: AppRecordRow): boolean {
-  return isTravelExpenseProcess(row.process_id || row.subject);
+  const process = String(row.process_id || row.subject || '').toLowerCase();
+  return /expense_management|amount claimed|travel expense/.test(process)
+    || (process.includes('expense') && !/advance/.test(process));
 }
 
 /**
@@ -253,8 +260,15 @@ export function travelSlaDisplay(row: AppRecordRow): {
     return { primary: '', sub: null, state: 'none' };
   }
   const days = Math.round((depart.getTime() - created.getTime()) / 86400000);
-  const time = days === 0 ? 'Same day' : `${Math.abs(days)}d`;
-  if (days < 0) return { primary: 'Breached', sub: time, state: 'breached' };
+  if (days < 0) {
+    const late = Math.abs(days);
+    return {
+      primary: late <= 0 ? 'Breached · today' : `Breached · ${late} ${late === 1 ? 'day' : 'days'}`,
+      sub: null,
+      state: 'breached',
+    };
+  }
+  const time = days === 0 ? 'Same day' : `${days}d`;
   return { primary: 'Not breached', sub: time, state: 'ok' };
 }
 
@@ -270,10 +284,19 @@ function toMs(value: unknown): number {
   return Number.isFinite(ms) ? ms : NaN;
 }
 
+export function isTravelExpenseProcess(processId: unknown): boolean {
+  const pid = String(processId || '').toLowerCase();
+  if (pid.includes('travel_management') || pid.includes('advance')) return false;
+  return pid.includes('expense');
+}
+
+export function isTravelAdvanceProcess(processId: unknown): boolean {
+  return /advance_payment|travel advance|advance/i.test(String(processId || ''));
+}
+
 /** Travel Advance / Expense use Kissflow SLA_Deadline (mapped to expected_at). */
 export function isTravelDeadlineSlaProcess(processId: unknown): boolean {
-  const pid = String(processId || '').toLowerCase();
-  return /advance_payment|travel advance|expense_management|travel expense/.test(pid);
+  return isTravelAdvanceProcess(processId) || isTravelExpenseProcess(processId);
 }
 
 export function travelDeadlineDueMs(row: AppRecordRow): number {
@@ -293,6 +316,19 @@ export function countTravelDeadlineSlaBreached(rows: AppRecordRow[], nowMs: numb
   return (rows || []).filter((row) => isTravelDeadlineSlaBreached(row, nowMs)).length;
 }
 
+function istCalendarDays(dueMs: number, nowMs: number): number {
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const from = Date.parse(`${fmt.format(new Date(dueMs))}T00:00:00Z`);
+  const to = Date.parse(`${fmt.format(new Date(nowMs))}T00:00:00Z`);
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return 0;
+  return Math.round((to - from) / 86_400_000);
+}
+
 export function travelDeadlineSlaDisplay(row: AppRecordRow, nowMs: number = Date.now()): {
   primary: string;
   sub: string | null;
@@ -301,9 +337,31 @@ export function travelDeadlineSlaDisplay(row: AppRecordRow, nowMs: number = Date
   const due = travelDeadlineDueMs(row);
   if (!Number.isFinite(due)) return { primary: '', sub: null, state: 'none' };
   if (isTravelDeadlineSlaBreached(row, nowMs)) {
-    return { primary: 'Breached', sub: null, state: 'breached' };
+    const days = istCalendarDays(due, nowMs);
+    return {
+      primary: days <= 0 ? 'Breached · today' : `Breached · ${days} ${days === 1 ? 'day' : 'days'}`,
+      sub: null,
+      state: 'breached',
+    };
   }
   return { primary: 'On track', sub: null, state: 'ok' };
+}
+
+/** Column filter stays Breached / On track / Not breached while the cell shows the day count. */
+export function travelSlaFilterMatches(
+  row: AppRecordRow,
+  wanted: string,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!wanted || wanted === 'all') return true;
+  const display = isTravelDeadlineSlaProcess(row.process_id)
+    ? travelDeadlineSlaDisplay(row, nowMs)
+    : travelSlaDisplay(row);
+  const label = wanted.trim().toLowerCase();
+  if (label.startsWith('breach')) return display.state === 'breached';
+  if (label === 'on track') return display.primary === 'On track';
+  if (label === 'not breached') return display.state === 'ok';
+  return (display.primary || '') === wanted;
 }
 
 export const TRAVEL_DEADLINE_SLA_FILTER_OPTIONS = ['Breached', 'On track'] as const;

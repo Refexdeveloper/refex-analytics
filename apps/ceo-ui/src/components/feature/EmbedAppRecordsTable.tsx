@@ -19,14 +19,16 @@ import {
   itsmSlaFilterMatches,
 } from '@/lib/itsmRecordDisplay';
 import {
+  EMS_SLA_FILTER_OPTIONS,
   emsExpandTiles,
   emsSlaDisplay,
+  emsSlaFilterMatches,
   isEmsCoreColumn,
   isEmsSlaBreached,
 } from '@/lib/emsRecordDisplay';
-import { isSolarSlaBreached, solarSlaDisplay } from '@/lib/solarCategory';
-import { isP2pSlaBreached, p2pSlaDisplay } from '@/lib/p2pSla';
-import { isLeadSlaBreached, leadSlaDisplay } from '@/lib/leadSla';
+import { isSolarSlaBreached, SOLAR_SLA_FILTER_OPTIONS, solarSlaDisplay, solarSlaFilterMatches } from '@/lib/solarCategory';
+import { isP2pSlaBreached, P2P_SLA_FILTER_OPTIONS, p2pSlaDisplay, p2pSlaFilterMatches } from '@/lib/p2pSla';
+import { isLeadSlaBreached, LEAD_SLA_FILTER_OPTIONS, leadPublicId, leadSlaDisplay, leadSlaFilterMatches } from '@/lib/leadSla';
 import { PM_SLA_FILTER_OPTIONS, pmSlaDisplay, pmSlaFilterMatches } from '@/lib/pmSla';
 import {
   isTravelCoreColumn,
@@ -34,10 +36,12 @@ import {
   isTravelDeadlineSlaProcess,
   TRAVEL_DEADLINE_SLA_FILTER_OPTIONS,
   travelDeadlineSlaDisplay,
+  travelSlaFilterMatches,
   annotateTravelBookingFareRows,
   annotateTravelExpenseAmountRows,
   travelExpandTiles,
   travelPurposeText,
+  travelPublicId,
   travelRouteSummary,
   type TravelPackKind,
 } from '@/lib/travelRecordDisplay';
@@ -45,7 +49,6 @@ import {
   isTravelAirSlaBreached,
   TRAVEL_AIR_SLA_FILTER_OPTIONS,
   travelAirSlaDisplay,
-  travelAirSlaFilterLabel,
   travelAirSlaTone,
 } from '@/lib/travelAirSla';
 import TravelRouteBanner from '@/components/feature/TravelRouteBanner';
@@ -247,6 +250,7 @@ export default function EmbedAppRecordsTable({
         todayKind,
         itsmCompanyMode,
         travelMode,
+        leadMode,
         leadWebsiteMode,
         activityDates,
       });
@@ -310,7 +314,7 @@ export default function EmbedAppRecordsTable({
       return displayDashText(itsmRecordCellText(row, col.id), '—');
     }
     const raw = (row as Record<string, unknown>)[col.id];
-    if (col.id === 'request_id') return displayDashText(raw, '—');
+    if (col.id === 'request_id') return leadMode ? leadPublicId(row) : travelMode ? travelPublicId(row) : displayDashText(raw, '—');
     if (col.id === 'status') return displayDashText(raw || row.status_raw, '—');
     if (isDateRecordColumn(col.id)) return formatWhen(String(raw || ''));
     if (col.id === 'assigned_to') return assignedRecordLabel(row, { itsmCompanyMode });
@@ -319,7 +323,7 @@ export default function EmbedAppRecordsTable({
       if (travelPackKind === 'advance' || travelPackKind === 'expense' || isTravelDeadlineSlaProcess(row.process_id)) {
         return travelDeadlineSlaDisplay(row).primary || '—';
       }
-      return travelAirSlaFilterLabel(row);
+      return travelAirSlaDisplay(row).primary || '—';
     }
     if (col.id === 'sla' && emsMode) return emsSlaDisplay(row).primary || '—';
     if (col.id === 'sla' && solarMode) return solarSlaDisplay(row).primary || '—';
@@ -348,6 +352,22 @@ export default function EmbedAppRecordsTable({
           : [...TRAVEL_AIR_SLA_FILTER_OPTIONS];
         continue;
       }
+      if (emsMode && col.id === 'sla') {
+        map[col.id] = [...EMS_SLA_FILTER_OPTIONS];
+        continue;
+      }
+      if (leadMode && col.id === 'sla') {
+        map[col.id] = [...LEAD_SLA_FILTER_OPTIONS];
+        continue;
+      }
+      if (p2pMode && col.id === 'sla') {
+        map[col.id] = [...P2P_SLA_FILTER_OPTIONS];
+        continue;
+      }
+      if (solarMode && col.id === 'sla') {
+        map[col.id] = [...SOLAR_SLA_FILTER_OPTIONS];
+        continue;
+      }
       if (!travelMode && !emsMode && !solarMode && !p2pMode && !leadMode && !itsmCompanyMode && col.id === 'sla') {
         map[col.id] = [...PM_SLA_FILTER_OPTIONS];
         continue;
@@ -371,8 +391,23 @@ export default function EmbedAppRecordsTable({
     if (!activeValues.length && !activeDates.length) return rows;
     return rows.filter((row) => {
       const valueOk = activeValues.every(([colId, wanted]) => {
+        if (travelMode && colId === 'sla') {
+          return travelSlaFilterMatches(row, wanted);
+        }
         if (!travelMode && !emsMode && !solarMode && !p2pMode && !leadMode && !itsmCompanyMode && colId === 'sla') {
           return pmSlaFilterMatches(row, wanted);
+        }
+        if (emsMode && colId === 'sla') {
+          return emsSlaFilterMatches(row, wanted);
+        }
+        if (leadMode && colId === 'sla') {
+          return leadSlaFilterMatches(row, wanted);
+        }
+        if (p2pMode && colId === 'sla') {
+          return p2pSlaFilterMatches(row, wanted);
+        }
+        if (solarMode && colId === 'sla') {
+          return solarSlaFilterMatches(row, wanted);
         }
         if (itsmCompanyMode && colId === 'sla') {
           return itsmSlaFilterMatches(row, wanted);
@@ -754,7 +789,7 @@ export default function EmbedAppRecordsTable({
                         );
                       }
                       if (col.id === 'request_id') {
-                        const requestLabel = displayDashText(raw, '—');
+                        const requestLabel = leadMode ? leadPublicId(row) : travelMode ? travelPublicId(row) : displayDashText(raw, '—');
                         const openWorkflow = () => setWorkflowRow(workflowRow?.id === row.id ? null : row);
                         return (
                           <td key={col.id} className="whitespace-nowrap px-5 py-2.5">

@@ -4,6 +4,27 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { pickAmountFromRaw, buildLiveRecordRows, serializeRecordItem, overlayTravelPlacesFromItems, travelPlaceFieldsFromRaw, travelDetailFieldsFromRaw, emsDetailFieldsFromRaw, emsSplitsFromRaw, normalizeTravelExpenseAmounts } = require('./appRecords');
 
+test('solar request id uses the claim number instead of the numeric sequence', () => {
+  const rows = buildLiveRecordRows([{
+    _id: 'PkEg_a0HNOCS',
+    _process_id: 'Technician_Reimbursement__YTLM',
+    _request_number: 664,
+    Claim_No: 'SOL-RRIL-FY26-014',
+    Name: 'Bazullah Office',
+  }], 'Solar_Site_Expense_Governance_Syst_A00');
+  assert.equal(rows[0].request_id, 'SOL-RRIL-FY26-014');
+});
+
+test('solar request id keeps the sequence when no claim number is stored', () => {
+  const rows = buildLiveRecordRows([{
+    _id: 'PkEg_a0HNOCS',
+    _process_id: 'Technician_Reimbursement__YTLM',
+    _request_number: 664,
+    Name: 'Bazullah Office',
+  }], 'Solar_Site_Expense_Governance_Syst_A00');
+  assert.equal(rows[0].request_id, '664');
+});
+
 test('pickAmountFromRaw reads travel advance Final_amount', () => {
   assert.equal(pickAmountFromRaw({ Final_amount: 3000 }), 3000);
   assert.equal(pickAmountFromRaw({ advance_amount_in_number: '3000' }), 3000);
@@ -22,6 +43,38 @@ test('pickAmountFromRaw parses INR strings and nested v', () => {
   assert.equal(pickAmountFromRaw({ Ticker_Fare: '2000 INR' }), 2000);
   assert.equal(pickAmountFromRaw({ Amount: { v: 601 } }), 601);
   assert.equal(pickAmountFromRaw({ FS_Booking_Amount: 45312 }), 45312);
+});
+
+test('travel request booking amount uses Booking Amount, not total fare', () => {
+  const rows = buildLiveRecordRows([{
+    _id: 'PkEjrL6Mj96S',
+    _process_id: 'Travel_Management_A02',
+    Name: 'TRB-RIL_RMC-FY26-009',
+    Booking_Amount_1: '10820 INR',
+    FS_Booking_Amount_1: 19783,
+    FS_Total_Fare_1: 11957,
+    _status: 'InProgress',
+  }, {
+    _id: 'ash1',
+    _process_id: 'Travel_Management_A02',
+    Name: 'TRB-RIL_Ash Handling-FY26-009',
+    Booking_Amount_1: '10820 INR',
+    _status: 'Completed',
+  }], 'Expense_and_Travel_Management_A00');
+  assert.equal(rows[0].amount, 10820);
+  assert.equal(rows[1].amount, 10820);
+
+  const overlay = overlayTravelPlacesFromItems(
+    [{ id: 'PkEjrL6Mj96S', process_id: 'Travel request', amount: 11957 }],
+    [{
+      _id: 'PkEjrL6Mj96S',
+      Booking_Amount_1: '10820 INR',
+      FS_Booking_Amount_1: 19783,
+      FS_Total_Fare_1: 11957,
+    }],
+    'Expense_and_Travel_Management_A00',
+  );
+  assert.equal(overlay[0].amount, 10820);
 });
 
 test('pickAmountFromRaw returns null when no amount field exists', () => {
@@ -51,6 +104,28 @@ test('travel records keep from/to/departure/trip on the API row', () => {
   assert.equal(api.to_city, 'New Delhi (DEL)');
   assert.equal(api.trip_type, 'One Way');
   assert.match(String(api.departure_date), /^2026-10-23/);
+});
+
+test('travel request id prefers TRE-VRPL_Wind-FY26-014 over a numeric Request_ID', () => {
+  const rows = buildLiveRecordRows([{
+    _id: 'abc',
+    _process_id: 'Travel_Management_A02',
+    Request_ID: 325,
+    Name: 'TRE-VRPL_Wind-FY26-014',
+    _status: 'InProgress',
+  }], 'Expense_and_Travel_Management_A00');
+  assert.equal(rows[0].request_id, 'TRE-VRPL_Wind-FY26-014');
+});
+
+test('travel request id reads a nested formulated number', () => {
+  const rows = buildLiveRecordRows([{
+    _id: 'abc',
+    _process_id: 'Travel_Management_A02',
+    Request_ID: '324',
+    Column_Request: { Name: 'TRE-VRPL_Wind-FY26-013' },
+    _status: 'InProgress',
+  }], 'Expense_and_Travel_Management_A00');
+  assert.equal(rows[0].request_id, 'TRE-VRPL_Wind-FY26-013');
 });
 
 test('normalizeTravelExpenseAmounts requires raised and clamps claim', () => {
@@ -205,6 +280,23 @@ test('overlayTravelPlacesFromItems fills place fields from Kissflow items', () =
   assert.equal(filled[0].to_city, 'Karur');
 });
 
+test('travel expense raised amount ignores Total Raise after the mapping undo', () => {
+  const appId = 'Expense_and_Travel_Management_A00';
+  const cleared = overlayTravelPlacesFromItems(
+    [{ id: 'PkEkc5FChkBC', process_id: 'Travel expense', raised_amount: 10825.81 }],
+    [{ _id: 'PkEkc5FChkBC', Total_Raise: 10825.81, Total_Raised_Amount: 0 }],
+    appId,
+  );
+  assert.equal(cleared[0].raised_amount, undefined);
+
+  const kept = overlayTravelPlacesFromItems(
+    [{ id: 'exp1', process_id: 'Travel expense', raised_amount: 10825.81 }],
+    [{ _id: 'exp1', Total_Raised_Amount: 3911 }],
+    appId,
+  );
+  assert.equal(kept[0].raised_amount, 3911);
+});
+
 test('ems details skip empty and concatenate expense types', () => {
   const details = emsDetailFieldsFromRaw({
     Expense_Date: '2026-10-05',
@@ -255,4 +347,55 @@ test('overlay fills EMS extras from Kissflow items', () => {
   assert.equal(out[0].expense_type, 'Local Conveyance');
   assert.equal(out[0].department, 'Operations');
   assert.match(String(out[0].expense_date), /^2026-10-05/);
+});
+
+test('expense entity is the stored entity code, not the company or Refex bucket', () => {
+  const rows = buildLiveRecordRows([{
+    _id: 'ems-entity',
+    Entity: { Name: 'Refex Industries Limited', Code: 'RIL_RMC' },
+    Company: { Name: 'Refex Industries Limited' },
+  }], 'EMS_001_A00');
+  assert.equal(rows[0].entity, 'RIL_RMC');
+  assert.equal(rows[0].entity_key, 'ril_rmc');
+});
+
+test('expense company is the stored company name, not the entity code', () => {
+  const rows = buildLiveRecordRows([{
+    _id: 'ems-company',
+    Entity: { Name: 'Refex Industries Limited', Code: 'RIL_RMC' },
+    Company: { Name: 'Sherisha Technologies Private Limited' },
+  }], 'EMS_001_A00');
+  assert.equal(rows[0].company, 'Sherisha Technologies Private Limited');
+  assert.equal(rows[0].entity, 'RIL_RMC');
+});
+
+test('expense overlay replaces a catalog company with the database company name', () => {
+  const out = overlayTravelPlacesFromItems(
+    [{ id: 'ems1', company: 'Refex Industries Limited', company_name: 'Refex Industries Limited' }],
+    [{ _id: 'ems1', Company: { Name: 'Sherisha Technologies Private Limited' } }],
+    'EMS_001_A00',
+  );
+  assert.equal(out[0].company, 'Sherisha Technologies Private Limited');
+  assert.equal(out[0].company_name, 'Sherisha Technologies Private Limited');
+});
+
+test('expense company is Company SCIM on the claim, not the entity', () => {
+  const rows = buildLiveRecordRows([{
+    _id: 'ems-scim',
+    Entity: 'ADMS_MedTech',
+    Company__SCIM: 'Refex Holding Private Limited',
+  }], 'EMS_001_A00');
+  assert.equal(rows[0].company, 'Refex Holding Private Limited');
+  assert.equal(rows[0].company_name, 'Refex Holding Private Limited');
+  assert.equal(rows[0].entity, 'ADMS_MedTech');
+});
+
+test('expense company reads a nested Kissflow company lookup, not the entity', () => {
+  const rows = buildLiveRecordRows([{
+    _id: 'ems-lookup',
+    Entity: { Code: 'RIL_RMC', Name: 'Refex' },
+    Company: { v: { Name: 'Refex Green Mobility Limited' } },
+  }], 'EMS_001_A00');
+  assert.equal(rows[0].company, 'Refex Green Mobility Limited');
+  assert.equal(rows[0].entity, 'RIL_RMC');
 });

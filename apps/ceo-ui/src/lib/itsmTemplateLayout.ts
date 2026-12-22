@@ -36,19 +36,18 @@ export function preferExtrovisStarter(templateName: string): boolean {
   return /extrovis/i.test(String(templateName || ''));
 }
 
-/** Map template name → backend report starter id for ITSM entity layouts. */
+/** Extrovis-process entity layouts (shared process, separate schedules). */
 export function resolveItsmEntityStarterId(templateName: string): string {
-  const hay = String(templateName || '').toLowerCase();
-  if (/kavis/.test(hay)) return 'itsm-kavispharma';
-  if (/modepro/.test(hay)) return 'itsm-modepro';
-  if (/extrovis/.test(hay) || preferExtrovisStarter(templateName)) return 'itsm-extrovis';
+  const name = String(templateName || '');
+  if (/kavis/i.test(name)) return 'itsm-kavispharma';
+  if (/modepro/i.test(name)) return 'itsm-modepro';
+  if (/extrovis/i.test(name)) return 'itsm-extrovis';
   return 'itsm';
 }
 
 export function itsmEntityStarterLabel(starterId: string): string {
-  const id = String(starterId || '').trim().toLowerCase();
-  if (id === 'itsm-kavispharma') return 'Kavis Pharma';
-  if (id === 'itsm-modepro') return 'ModePro';
-  if (id === 'itsm-extrovis') return 'Extrovis';
-  return 'ITSM';
+  if (starterId === 'itsm-kavispharma') return 'Kavis Pharma';
+  if (starterId === 'itsm-modepro') return 'ModePro';
+  if (starterId === 'itsm-extrovis') return 'Extrovis';
+  return 'Refex ITSM';
 }

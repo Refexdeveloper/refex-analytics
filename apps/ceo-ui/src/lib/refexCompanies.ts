@@ -158,6 +158,15 @@ export function entityBucketLabel(id: string): string {
   return companyLabel(id);
 }
 
+/** IT Help Desk company list for the selected entity. */
+export function itsmCompaniesForEntity(entity: string): RefexCompany[] {
+  const bucket = String(entity || 'all').trim().toLowerCase();
+  if (bucket === 'extrovis') return EXTRA_COMPANY_OPTIONS;
+  if (bucket === 'venwind') return companiesForEntityBucket('venwind');
+  if (bucket === 'refex') return companiesForEntityBucket('refex');
+  return [...REFEX_COMPANIES, ...EXTRA_COMPANY_OPTIONS];
+}
+
 /** Companies belonging to an entity bucket. */
 export function companiesForEntityBucket(entity: string): RefexCompany[] {
   const bucket = String(entity || 'all').toLowerCase();
@@ -370,6 +379,28 @@ export function recordMatchesCompany(
   return fallback === filter;
 }
 
+/** Known companies for a Travel entity when claims do not already list them. */
+export function travelEntityCompanyCatalog(entity: string): RefexCompany[] {
+  const bucket = String(entity || '').trim().toLowerCase();
+  if (bucket === 'extrovis') return EXTRA_COMPANY_OPTIONS;
+  if (bucket === 'venwind') return REFEX_COMPANIES.filter((row) => row.id.includes('venwind'));
+  return [];
+}
+
+/**
+ * Travel: a company belongs to the clicked entity by its name.
+ * Refex keeps Refex companies, Extrovis keeps Extrovis companies, Venwind keeps Venwind.
+ */
+export function travelCompanyMatchesEntity(companyLabel: string, entity: string): boolean {
+  const entityFilter = String(entity || 'all').trim().toLowerCase();
+  const label = String(companyLabel || '').trim();
+  if (!label || label === '—' || label === '-') return false;
+  if (/^(yes|no|n\/a|none|refex|venwind|refex group)$/i.test(label)) return false;
+  if (entityFilter !== 'extrovis' && /^extrovis$/i.test(label)) return false;
+  if (!entityFilter || entityFilter === 'all') return true;
+  return companyBelongsToEntity(label, entityFilter);
+}
+
 /** True when a company label/id belongs under the active Entity bucket filter. */
 export function companyBelongsToEntity(companyLabelOrId: string, entityFilter: string): boolean {
   const entity = String(entityFilter || 'all').trim().toLowerCase();
@@ -398,6 +429,36 @@ export function companyBelongsToEntity(companyLabelOrId: string, entityFilter: s
   return companiesForEntityBucket(entity).some(
     (c) => c.id === id || normalizeCompanyText(c.label) === hay,
   );
+}
+
+/**
+ * Travel and Solar user lists follow the entity's companies.
+ * A selected company keeps only that company. An entity with All companies
+ * keeps users whose company belongs to that entity.
+ */
+/** Travel entity: user company name matches a company stored on that entity's claims. */
+export function userMatchesClaimCompanies(
+  user: { company?: unknown },
+  companyIds: string[],
+  company: string,
+): boolean {
+  const label = String(user.company || '').trim().toLowerCase();
+  if (!label) return false;
+  const selected = String(company || 'all').trim().toLowerCase();
+  if (selected && selected !== 'all') return label === selected;
+  return companyIds.some((id) => String(id || '').trim().toLowerCase() === label);
+}
+
+export function travelUserInCompanyScope(
+  user: { company?: unknown; company_key?: unknown },
+  entity: string,
+  company: string,
+): boolean {
+  const companyFilter = String(company || 'all').trim().toLowerCase();
+  if (companyFilter && companyFilter !== 'all') return userMatchesCompanyFilter(user, companyFilter);
+  const entityFilter = String(entity || 'all').trim().toLowerCase();
+  if (!entityFilter || entityFilter === 'all') return true;
+  return companyBelongsToEntity(String(user.company || user.company_key || ''), entityFilter);
 }
 
 /** Roster / adoption user match for the Company filter (legal company stamp). */

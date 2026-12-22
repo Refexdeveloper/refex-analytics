@@ -360,13 +360,33 @@ function isItsmTechWorkStep(row: AppRecordRow): boolean {
     || step.includes('solution');
 }
 
-/** In-progress stage used with tech-work SLA timing (matches production). */
+/**
+ * Working / in-progress stage where elapsed-vs-budget SLA applies.
+ * Live Kissflow often stores current_step as plain "InProgress" (not "IT Tech Support").
+ */
 function isItsmInProgressSlaStage(row: AppRecordRow): boolean {
   const processStages = normalizeSlaToken(row.process_stages);
   const formOrStages = normalizeSlaToken(row.form_status || row.stages || '');
   const currentStep = normalizeSlaToken(row.current_step);
+  const statusRaw = normalizeSlaToken(row.status_raw);
   if (processStages) return processStages === 'inprogress';
-  return formOrStages === 'inprogress' || currentStep === 'inprogress' || isItsmTechWorkStep(row);
+  return formOrStages === 'inprogress'
+    || formOrStages === 'open'
+    || currentStep === 'inprogress'
+    || currentStep === 'open'
+    || statusRaw === 'inprogress'
+    || isItsmTechWorkStep(row);
+}
+
+/** Waiting on vendor/employee — do not clock SLA breach while parked. */
+function isItsmExternalPendingSlaRow(row: AppRecordRow): boolean {
+  const text = [row.form_status, row.current_step, row.status_raw]
+    .map((value) => String(value || '').toLowerCase())
+    .join(' ');
+  return text.includes('pending with vendor')
+    || text.includes('pending with employee')
+    || text.includes('pending with user')
+    || text.includes('pending with requester');
 }
 
 /** Approval / L1–L2 steps never count as SLA breached while open (matches production). */
@@ -391,17 +411,18 @@ function hasItsmSlaBreachFlag(row: AppRecordRow): boolean {
 }
 
 /**
- * Same SLA Breached rules as production admin-ui:
+ * SLA Breached card and column share this rule:
  * - Closed/rejected/completed: breach flag only
  * - Approval steps (open): never breached
- * - IT tech/support In Progress: flag OR elapsed > budget
+ * - Pending vendor/employee (open): Hold, not breached
+ * - In Progress / Open: breach flag, or elapsed past Closure/TAT/SLA budget
  * - Other open steps: breach flag only
  */
 export function itsmSlaDisplay(row: AppRecordRow, now = new Date()): { primary: string; sub: string | null; state: 'breached' | 'ok' | 'hold' | 'none' } {
   const form = normalizeSlaToken(row.form_status);
   const status = String(row.status || '').toLowerCase();
   const isClosed = status === 'closed' || status === 'rejected' || status === 'completed';
-  if (!isClosed && (form === 'onhold' || form === 'hold')) {
+  if (!isClosed && (form === 'onhold' || form === 'hold' || isItsmExternalPendingSlaRow(row))) {
     return { primary: 'Hold', sub: null, state: 'hold' };
   }
 
@@ -411,11 +432,15 @@ export function itsmSlaDisplay(row: AppRecordRow, now = new Date()): { primary: 
   const elapsed = minutesBetween(elapsedStart, isClosed ? closedAt : now);
   const flag = hasItsmSlaBreachFlag(row);
 
+  const workingOpen = !isClosed
+    && !isItsmApprovalSlaStep(row)
+    && isItsmInProgressSlaStage(row);
+
   const breached = isClosed
     ? flag
     : isItsmApprovalSlaStep(row)
       ? false
-      : (isItsmTechWorkStep(row) && isItsmInProgressSlaStage(row)
+      : (workingOpen
         ? (flag || (budget > 0 && elapsed != null && elapsed > budget))
         : flag);
 
@@ -447,17 +472,28 @@ export function itsmSlaFilterLabel(row: AppRecordRow): string {
   return display.primary && display.primary !== '—' ? display.primary : '';
 }
 
-/** Column filter match for ITSM SLA dropdown (Breached / On track / Hold / …). */
 export function itsmSlaFilterMatches(row: AppRecordRow, wanted: string, now = new Date()): boolean {
-  const filter = String(wanted || '').trim();
-  if (!filter || filter.toLowerCase() === 'all') return true;
-  const label = itsmSlaFilterLabel(row) || itsmSlaDisplay(row, now).primary || '';
-  return label.trim().toLowerCase() === filter.toLowerCase();
+  if (!wanted || wanted === 'all') return true;
+  if (wanted === 'Breached' || wanted.startsWith('Breached')) return isItsmSlaBreached(row, now);
+  return (itsmSlaDisplay(row, now).primary || '') === wanted;
 }
 
 /** True when the SLA column / SLA Breached card would count the ticket (production rules). */
 export function isItsmSlaBreached(row: AppRecordRow, now = new Date()): boolean {
   return itsmSlaDisplay(row, now).state === 'breached';
+}
+
+/** When the Closure/TAT budget was used up. Flag-only breaches fall back to the clock start. */
+export function itsmSlaBreachAt(row: AppRecordRow, now = new Date()): Date | null {
+  if (!isItsmSlaBreached(row, now)) return null;
+  const status = String(row.status || '').toLowerCase();
+  const isClosed = status === 'closed' || status === 'rejected' || status === 'completed';
+  const elapsedStart = isClosed ? row.created_at : (row.modified_at || row.created_at);
+  const startMs = Date.parse(String(elapsedStart || ''));
+  if (!Number.isFinite(startMs)) return null;
+  const budget = headSlaBudgetMinutes(row);
+  if (budget > 0) return new Date(startMs + budget * 60_000);
+  return new Date(startMs);
 }
 
 export function countItsmSlaBreached(rows: AppRecordRow[], now = new Date()): number {

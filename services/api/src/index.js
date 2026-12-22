@@ -335,6 +335,14 @@ if (useDemo) {
     });
   });
 
+  app.get('/api/v1/dashboard/records/:instanceId/timeline', (req, res) => {
+    return res.json({
+      success: true,
+      correlation_id: req.correlationId,
+      data: { workflow: [], events: [], warning: 'ANALYTICS_DEMO' },
+    });
+  });
+
   app.get('/api/v1/dashboard/application/:applicationId/records', (req, res) => {
     const data = demoRecords(resolveAppId(req.params.applicationId));
     if (!data) {

@@ -40,6 +40,24 @@ export const CEO_DASHBOARD_HOST = resolveCeoDashboardHost();
 /** Legacy NE Admin UI host (reference only). */
 export const LEGACY_CEO_DASHBOARD_HOST = 'https://refex-admin-ui-dhwffeu7pq-el.a.run.app';
 
+/** Greeting name on the legacy CEO dashboards host, replacing "Refex Analytics". */
+export const CEO_GREETING_NAME = 'Chief Technology Officer';
+
+export function isCeoDashboardsHost(hostname?: string): boolean {
+  const host = String(
+    hostname ?? (typeof window !== 'undefined' ? window.location.hostname : ''),
+  ).toLowerCase();
+  return host.includes('refex-ceo-dashboards');
+}
+
+/** Keep every other name. On the CEO host, the greeting name Refex Analytics becomes the officer title. */
+export function ceoGreetingName(name: string, hostname?: string): string {
+  const trimmed = String(name || '').trim();
+  if (!isCeoDashboardsHost(hostname)) return trimmed;
+  if (trimmed.toLowerCase() === 'refex analytics') return CEO_GREETING_NAME;
+  return trimmed;
+}
+
 const CEO_DASHBOARD_PATH_BY_APP: Record<string, string> = Object.fromEntries(
   CEO_VIEWS.map((v) => [v.applicationId, ceoViewPath(v.slug)]),
 );
