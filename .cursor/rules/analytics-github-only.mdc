@@ -1,0 +1,13 @@
+---
+description: Push analytics work to refex-analytics master only; do not use notification_project
+alwaysApply: true
+---
+
+# Analytics GitHub is refex-analytics
+
+This project uses `https://github.com/Refexdeveloper/refex-analytics` on branch `master`.
+
+- Commit and push analytics code to `origin/master` on that repo.
+- Do not push to `https://github.com/Refexdeveloper/notification_project.git`.
+- Do not use `analytics/report-ui` or `git push-report`.
+- Deploy Cloud Run only after the `master` push succeeds, and only when the user asks to deploy.

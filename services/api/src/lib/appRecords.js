@@ -612,9 +612,27 @@ function yesNoFromRaw(value) {
 const EMS_RAISED_KEYS = [
   'Total_Raised_Amount', 'Final_amount', 'Final_Total_Amount', 'Total_Amount', 'Amount',
 ];
+/** Kissflow Travel Expense Total Raise. Total_Raised_Amount is a different field. */
+const TRAVEL_EXPENSE_RAISED_KEYS = [
+  'Total_Raise',
+  'Total_Raised_Amount',
+  'Final_amount',
+  'Final_Total_Amount',
+  'Total_Amount',
+  'Amount',
+];
 const EMS_CLAIMED_KEYS = [
   'Claimed_Amount', 'Total_Claimable_Amount', 'Total_Reimbursable_Amount_single', 'Final_Bill_Amount',
 ];
+
+function travelExpenseRaisedAmountFromRaw(raw) {
+  return pickFirstPositiveAmount(raw, TRAVEL_EXPENSE_RAISED_KEYS);
+}
+
+function rawHasTravelExpenseRaisedAmount(raw) {
+  if (!raw || typeof raw !== 'object') return false;
+  return TRAVEL_EXPENSE_RAISED_KEYS.some((field) => raw[field] != null && raw[field] !== '');
+}
 
 function pickFirstPositiveAmount(raw, keys) {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -1010,7 +1028,7 @@ function travelDetailFieldsFromRaw(raw, requestId) {
     reference_fare: pickTravelReferenceFare(raw),
     remarks: pickString(raw, ['Remarks']) || undefined,
     payment_status: pickString(raw, ['Payment_Status_1', 'Payement_Type']) || undefined,
-    raised_amount: pickFirstPositiveAmount(raw, EMS_RAISED_KEYS),
+    raised_amount: travelExpenseRaisedAmountFromRaw(raw),
     claimed_amount: pickFirstPositiveAmount(raw, EMS_CLAIMED_KEYS),
     /** Kissflow SLA_Deadline — used for Travel Advance / Expense SLA cards. */
     expected_at: pickDateTime(raw, ['SLA_Deadline', 'Deadline', 'ExpectedAt', 'Expected_At']) || undefined,
@@ -1384,8 +1402,7 @@ function overlayTravelPlacesFromItems(records, items, applicationId) {
         continue;
       }
       if (travel && key === 'raised_amount') {
-        const hasRaisedField = raw.Total_Raise != null || EMS_RAISED_KEYS.some((field) => raw[field] != null && raw[field] !== '');
-        if (hasRaisedField) next[key] = details[key];
+        if (rawHasTravelExpenseRaisedAmount(raw)) next[key] = travelExpenseRaisedAmountFromRaw(raw);
         continue;
       }
       if (next[key] == null || next[key] === '') next[key] = details[key];
@@ -1546,6 +1563,157 @@ async function overlayTravelDetailsFromDb(pool, environment, applicationId, reco
     }));
     return overlayTravelPlacesFromItems(records, items, applicationId);
   } catch {
+    return records;
+  }
+}
+
+function travelExpenseIds(records) {
+  return [...new Set(
+    (records || [])
+      .filter((row) => travelProcessTitle(String(row.process_id || '')) === 'Travel expense')
+      .map((row) => String(row.id || row.instance_id || '').trim())
+      .filter(Boolean),
+  )];
+}
+
+function travelExpenseMissingRaisedIds(records) {
+  return [...new Set(
+    (records || [])
+      .filter((row) => travelProcessTitle(String(row.process_id || '')) === 'Travel expense')
+      .filter((row) => !(Number(row.raised_amount) > 0))
+      .map((row) => String(row.id || row.instance_id || '').trim())
+      .filter(Boolean),
+  )];
+}
+
+function travelRaiseItemFromRow(row) {
+  return {
+    _id: String(row.instance_id || row._id || ''),
+    _process_id: row.process_id || row._process_id,
+    Total_Raise: row.total_raise ?? row.Total_Raise,
+    Total_Raised_Amount: row.total_raised_amount ?? row.Total_Raised_Amount,
+    Final_amount: row.final_amount ?? row.Final_amount,
+    Final_Total_Amount: row.final_total_amount ?? row.Final_Total_Amount,
+    Total_Amount: row.total_amount ?? row.Total_Amount,
+    Amount: row.amount ?? row.Amount,
+  };
+}
+
+const TRAVEL_RAISE_SELECT = `
+  i.instance_id,
+  i.process_id,
+  i.source_payload->>'Total_Raise' AS total_raise,
+  i.source_payload->>'Total_Raised_Amount' AS total_raised_amount,
+  i.source_payload->>'Final_amount' AS final_amount,
+  i.source_payload->>'Final_Total_Amount' AS final_total_amount,
+  i.source_payload->>'Total_Amount' AS total_amount,
+  i.source_payload->>'Amount' AS amount
+`;
+
+/** Cached Travel Expense rows keep Total_Raised_Amount until Total Raise is read from the snapshot. */
+async function overlayTravelRaisedAmountsFromDb(pool, environment, applicationId, records) {
+  if (!isTravelApp(applicationId) || !records?.length) return records || [];
+  const ids = travelExpenseIds(records);
+  if (!ids.length) return records;
+  try {
+    const latest = latestRunsCte({ environmentParam: '$1', applicationIdParam: '$2', alias: 'latest' });
+    const latestRows = await pool.query(
+      `WITH ${latest}
+       SELECT ${TRAVEL_RAISE_SELECT}
+       FROM engagement_reporting.item i
+       JOIN latest l
+         ON i.snapshot_run_id = l.snapshot_run_id
+        AND i.process_id = l.process_id
+       WHERE i.instance_id = ANY($3::text[])`,
+      [environment, applicationId, ids],
+    );
+    let next = overlayTravelPlacesFromItems(
+      records,
+      (latestRows.rows || []).map(travelRaiseItemFromRow),
+      applicationId,
+    );
+    const missing = travelExpenseMissingRaisedIds(next);
+    if (missing.length) {
+      const older = await pool.query(
+        `SELECT DISTINCT ON (i.instance_id) ${TRAVEL_RAISE_SELECT}
+         FROM engagement_reporting.item i
+         WHERE i.environment = $1
+           AND i.instance_id = ANY($2::text[])
+         ORDER BY i.instance_id, i.snapshot_at DESC NULLS LAST`,
+        [environment, missing],
+      );
+      next = overlayTravelPlacesFromItems(
+        next,
+        (older.rows || []).map(travelRaiseItemFromRow),
+        applicationId,
+      );
+    }
+    return next;
+  } catch (err) {
+    console.warn('[appRecords] travel raised amount overlay failed:', err && err.message);
+    return records;
+  }
+}
+
+let travelRaiseKissflowCache = { at: 0, environment: '', applicationId: '', items: [] };
+const TRAVEL_RAISE_KISSFLOW_TTL_MS = 10 * 60 * 1000;
+
+/** Newest Travel Expense rows can sit in cache before the snapshot run stores Total Raise. */
+async function overlayTravelRaisedAmountsFromKissflow(pool, environment, applicationId, records) {
+  if (!isTravelApp(applicationId) || !records?.length) return records || [];
+  if (!travelExpenseMissingRaisedIds(records).length) return records;
+  try {
+    const now = Date.now();
+    let items = [];
+    if (
+      travelRaiseKissflowCache.items.length
+      && travelRaiseKissflowCache.environment === environment
+      && travelRaiseKissflowCache.applicationId === applicationId
+      && (now - travelRaiseKissflowCache.at) < TRAVEL_RAISE_KISSFLOW_TTL_MS
+    ) {
+      items = travelRaiseKissflowCache.items;
+    } else {
+      const appResult = await pool.query(
+        `SELECT a.source_payload, acc.kissflow_account_id AS account_kissflow_id
+         FROM engagement_reporting.application a
+         LEFT JOIN engagement_reporting.account acc
+           ON acc.account_id = NULLIF(a.source_payload->>'account_id', '')::uuid
+         WHERE a.environment = $1 AND a.application_id = $2 AND a.is_current = true
+         LIMIT 1`,
+        [environment, applicationId],
+      );
+      const appRow = appResult.rows[0];
+      if (!appRow) return records;
+      const payload = appRow.source_payload || {};
+      const accountId = payload.kissflow_account_id
+        || appRow.account_kissflow_id
+        || (environment === 'production' ? 'AcCMptlq60zH' : null);
+      if (!accountId) return records;
+      const processResult = await pool.query(
+        `SELECT process_id FROM engagement_reporting.process
+         WHERE environment = $1 AND application_id = $2 AND is_current = true`,
+        [environment, applicationId],
+      );
+      const processId = (processResult.rows || [])
+        .map((row) => String(row.process_id || ''))
+        .find((id) => /expense_management/i.test(id)) || 'Expense_Management_A03';
+      const credentials = await resolveKissflowCredentials(environment);
+      items = await fetchAllProcessItems({
+        environment,
+        accountId,
+        processId,
+        credentials,
+      });
+      travelRaiseKissflowCache = {
+        at: now,
+        environment,
+        applicationId,
+        items: items || [],
+      };
+    }
+    return overlayTravelPlacesFromItems(records, items, applicationId);
+  } catch (err) {
+    console.warn('[appRecords] travel raised amount Kissflow overlay failed:', err && err.message);
     return records;
   }
 }
@@ -3676,6 +3844,8 @@ async function loadKissflowRecords(pool, {
         { skipAssigneeStamp: itsm || isEmsApp(applicationId) },
       );
       all = await overlayTravelDetailsFromDb(pool, environment, applicationId, all);
+      all = await overlayTravelRaisedAmountsFromDb(pool, environment, applicationId, all);
+      all = await overlayTravelRaisedAmountsFromKissflow(pool, environment, applicationId, all);
       all = await overlayEmsCompaniesFromDb(pool, environment, applicationId, all);
       all = await overlayTravelDocumentIds(pool, environment, applicationId, all);
       all = await overlayPmExpectedAtFromDb(pool, environment, applicationId, all);

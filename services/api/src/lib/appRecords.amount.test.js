@@ -280,21 +280,40 @@ test('overlayTravelPlacesFromItems fills place fields from Kissflow items', () =
   assert.equal(filled[0].to_city, 'Karur');
 });
 
-test('travel expense raised amount ignores Total Raise after the mapping undo', () => {
+test('travel expense raised amount uses Kissflow Total Raise', () => {
   const appId = 'Expense_and_Travel_Management_A00';
-  const cleared = overlayTravelPlacesFromItems(
-    [{ id: 'PkEkc5FChkBC', process_id: 'Travel expense', raised_amount: 10825.81 }],
+  const fromRaise = overlayTravelPlacesFromItems(
+    [{ id: 'PkEkc5FChkBC', process_id: 'Travel expense', raised_amount: undefined }],
     [{ _id: 'PkEkc5FChkBC', Total_Raise: 10825.81, Total_Raised_Amount: 0 }],
     appId,
   );
-  assert.equal(cleared[0].raised_amount, undefined);
+  assert.equal(fromRaise[0].raised_amount, 10825.81);
 
-  const kept = overlayTravelPlacesFromItems(
-    [{ id: 'exp1', process_id: 'Travel expense', raised_amount: 10825.81 }],
-    [{ _id: 'exp1', Total_Raised_Amount: 3911 }],
+  const prefersRaise = overlayTravelPlacesFromItems(
+    [{ id: 'exp1', process_id: 'Travel expense', raised_amount: 200 }],
+    [{ _id: 'exp1', Total_Raise: 4653.05, Total_Raised_Amount: 200 }],
     appId,
   );
-  assert.equal(kept[0].raised_amount, 3911);
+  assert.equal(prefersRaise[0].raised_amount, 4653.05);
+
+  const fallback = overlayTravelPlacesFromItems(
+    [{ id: 'exp2', process_id: 'Travel expense' }],
+    [{ _id: 'exp2', Total_Raised_Amount: 3911 }],
+    appId,
+  );
+  assert.equal(fallback[0].raised_amount, 3911);
+
+  const rows = buildLiveRecordRows([{
+    _id: 'PkEkc5FChkBC',
+    _process_id: 'Expense_Management_A03',
+    Name: 'TRE-RIL_RMC-FY26-001 from Ravinder Kumar',
+    Total_Raise: 10825.81,
+    Total_Raised_Amount: 0,
+    Total_Claimable_Amount: 0,
+    _status: 'InProgress',
+    _created_at: '2026-10-01T10:00:00Z',
+  }], appId);
+  assert.equal(rows[0].raised_amount, 10825.81);
 });
 
 test('ems details skip empty and concatenate expense types', () => {
