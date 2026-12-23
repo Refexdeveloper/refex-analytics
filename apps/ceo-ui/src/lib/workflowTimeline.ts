@@ -151,12 +151,19 @@ export function workflowDueLabel(deadline: string, now: Date = new Date()): stri
 function trailState(status: string, state: string): WorkflowTrailStep['state'] {
   if (/skip/i.test(status) || state === 'skipped') return 'skipped';
   if (state === 'current' || /in progress|waiting/i.test(status)) return 'current';
-  if (state === 'done' || /complet|approv|submit|reject|withdraw|sent back|return/i.test(status)) return 'done';
+  if (state === 'done' || /complet|approv|submit|reject|withdraw|sent\s*back|return/i.test(status)) return 'done';
   return 'upcoming';
 }
 
 function foldStepName(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+/** Kissflow step labels can include a line break or the Approvel typo. */
+export function workflowStepDisplayName(name: string): string {
+  const text = String(name || '').replace(/\s+/g, ' ').trim();
+  if (/^management approvel$/i.test(text)) return 'Management Approval';
+  return text;
 }
 
 const START_KEYS = new Set(['start', 'requestraised', 'submitted']);
@@ -210,9 +217,12 @@ function toTrailStep(
   noteHint: string,
   fromEvent: { at: string; actor: string; status: string },
 ): WorkflowTrailStep | null {
-  const cleanName = name.trim();
+  const cleanName = workflowStepDisplayName(name);
   if (!cleanName || HIDDEN_KEYS.has(foldStepName(cleanName))) return null;
-  const statusText = /skip/i.test(fromEvent.status) ? 'Skipped' : (status.trim() || fromEvent.status || 'Not started');
+  const rawStatus = status.trim() || fromEvent.status || 'Not started';
+  const statusText = /skip/i.test(fromEvent.status)
+    ? 'Skipped'
+    : (/^sent[\s_-]*back$/i.test(rawStatus) ? 'Sent back' : rawStatus);
   const state = trailState(statusText, stateHint);
   const at = state === 'skipped' ? '' : (fromEvent.at || stampedAt);
   const listed = uniqueNames(assigneesHint);

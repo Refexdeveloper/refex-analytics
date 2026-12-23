@@ -46,6 +46,18 @@ const TRAVEL_EXPENSE_STEPS = [
   'Completed',
 ];
 
+/** Kissflow Travel Advance path shown on the request form. */
+const TRAVEL_ADVANCE_STEPS = [
+  'Start',
+  'L1 Manager Approval',
+  'Venwind Validation',
+  'Management Approval',
+  'Finance Validation',
+  'Finance Approval',
+  'Treasury Execution',
+  'Completed',
+];
+
 const STATUS_STEP = /^(inprogress|in progress|open|pending|draft|completed|rejected|withdrawn|closed|done)$/i;
 
 export function kissflowTravelProcessId(row: AppRecordRow): string {
@@ -66,7 +78,9 @@ function templateFor(row: AppRecordRow): string[] | null {
   if (isTravelExpenseProcess(row.process_id) || kissflowTravelProcessId(row) === 'Expense_Management_A03') {
     return TRAVEL_EXPENSE_STEPS;
   }
-  if (isTravelAdvanceProcess(row.process_id)) return null;
+  if (isTravelAdvanceProcess(row.process_id) || kissflowTravelProcessId(row) === 'Advance_Payment_Request_Process_A01') {
+    return [...TRAVEL_ADVANCE_STEPS];
+  }
   return [...TRAVEL_BOOKING_STEPS];
 }
 
@@ -103,7 +117,7 @@ export function travelWorkflowHeadline(row: AppRecordRow, steps: TravelWorkflowS
 /**
  * Horizontal workflow for one travel request.
  * Live Kissflow steps win when the timeline API returns them; otherwise the
- * expense path matches the application form, and other processes use Start → current step → Completed.
+ * expense and advance paths match the application form, and booking uses its own path.
  */
 export function buildTravelWorkflow(
   row: AppRecordRow,

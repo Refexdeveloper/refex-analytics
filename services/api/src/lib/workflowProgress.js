@@ -83,11 +83,17 @@ function hiddenStepName(name) {
   return !key || key === 'activityinstance' || key === 'workflowstep';
 }
 
+function cleanWorkflowStepName(value) {
+  const text = String(value || '').replace(/\s+/g, ' ').trim();
+  if (/^management approvel$/i.test(text)) return 'Management Approval';
+  return text;
+}
+
 function stepDisplayName(step) {
   const name = String(step?.Name || step?.name || '').trim();
   const script = String(step?.ScriptName || step?.scriptName || step?.ActivityName || step?.StepName || '').trim();
-  if (script && (!name || /^activity[_-]/i.test(name))) return script;
-  return name || script;
+  if (script && (!name || /^activity[_-]/i.test(name))) return cleanWorkflowStepName(script);
+  return cleanWorkflowStepName(name || script);
 }
 
 function isActivity(obj) {
@@ -144,6 +150,9 @@ function describeStatus(raw) {
   if (token.includes('skip')) return { status: 'Skipped', state: 'skipped' };
   if (token.includes('reject')) return { status: 'Rejected', state: 'done' };
   if (token.includes('withdraw')) return { status: 'Withdrawn', state: 'done' };
+  if (token.includes('sentback') || token === 'returned' || token === 'return') {
+    return { status: 'Sent back', state: 'done' };
+  }
   if (token === 'inprogress' || token === 'waiting' || token === 'open' || token === 'pending') {
     return { status: 'In progress', state: 'current' };
   }

@@ -241,3 +241,118 @@ test('expense RMC branch under REFEX keeps each person and status', () => {
   ]);
   assert.equal(timeline.workflow[0].at, '2026-12-18T08:05:00.000Z');
 });
+
+test('travel expense progress cleans Kissflow step names and keeps every assignee', () => {
+  const timeline = timelineFromProgress({
+    Steps: [
+      {
+        Name: 'Start',
+        NodeType: 'StartEvent',
+        _status: 'Completed',
+        ActedBy: [{ Name: 'Mohan Jadhav' }],
+        ActedAt: '2026-12-21T04:34:49Z',
+      },
+      {
+        Name: 'L1 Manager Approval',
+        NodeType: 'UserTask',
+        _status: 'InProgress',
+        ExpectedAt: '2026-12-22T17:24:00Z',
+        AssignedTo: [{ Name: 'Yogesh Pangarkar' }],
+      },
+      { Name: 'Venwind Validation', NodeType: 'UserTask', _status: 'NotStarted' },
+      {
+        Name: 'Management Approvel',
+        NodeType: 'UserTask',
+        _status: 'NotStarted',
+        AssignedTo: [{ Name: 'Archit Khemka' }, { Name: 'Anirudh Khemka' }],
+      },
+      {
+        Name: 'Finance Approver',
+        NodeType: 'UserTask',
+        _status: 'NotStarted',
+        AssignedTo: [{ Name: 'Vaishnavi Krishnamoorthy' }, { Name: 'Priyadarshni K' }],
+      },
+      {
+        Name: 'Treasury\nExecution',
+        NodeType: 'UserTask',
+        _status: 'NotStarted',
+        AssignedTo: [{ Name: 'Vaishnavi Krishnamoorthy' }],
+      },
+    ],
+  });
+  assert.deepEqual(timeline.workflow.map((step) => step.name), [
+    'Start',
+    'L1 Manager Approval',
+    'Venwind Validation',
+    'Management Approval',
+    'Finance Approver',
+    'Treasury Execution',
+  ]);
+  assert.equal(timeline.workflow[1].deadline, '2026-12-22T17:24:00.000Z');
+  assert.deepEqual(timeline.workflow[2].assignees, []);
+  assert.deepEqual(timeline.workflow[4].assignees, ['Vaishnavi Krishnamoorthy', 'Priyadarshni K']);
+});
+
+test('travel advance progress keeps skip, both finance people, deadline, and sent back', () => {
+  const timeline = timelineFromProgress({
+    Steps: [
+      {
+        Name: 'Start',
+        NodeType: 'StartEvent',
+        _status: 'Completed',
+        ActedBy: [{ Name: 'Premkumar T' }],
+        ActedAt: '2026-12-22T08:20:07Z',
+      },
+      {
+        Name: 'L1 Manager Approval',
+        NodeType: 'UserTask',
+        _status: 'Completed',
+        ActedBy: [{ Name: 'K S Suresh' }],
+        ActedAt: '2026-12-22T09:45:57Z',
+      },
+      { Name: 'Venwind Validation', NodeType: 'UserTask', _status: 'Skipped' },
+      { Name: 'Management Approval', NodeType: 'UserTask', _status: 'Skipped' },
+      {
+        Name: 'Finance Validation',
+        NodeType: 'UserTask',
+        _status: 'InProgress',
+        ExpectedAt: '2026-12-22T09:44:57Z',
+        AssignedTo: [{ Name: 'Vaishnavi Krishnamoorthy' }, { Name: 'Priyadarshni K' }],
+      },
+      {
+        Name: 'Finance Approval',
+        NodeType: 'UserTask',
+        _status: 'NotStarted',
+        AssignedTo: [{ Name: 'Priyadarshni K' }, { Name: 'Vaishnavi Krishnamoorthy' }],
+      },
+      {
+        Name: 'Treasury Execution',
+        NodeType: 'UserTask',
+        _status: 'NotStarted',
+        AssignedTo: [{ Name: 'Vaishnavi Krishnamoorthy' }],
+      },
+      {
+        Name: 'Finance Validation',
+        NodeType: 'UserTask',
+        _status: 'SentBack',
+        ActedBy: [{ Name: 'Vaishnavi Krishnamoorthy' }],
+      },
+    ],
+  });
+  assert.deepEqual(timeline.workflow.map((step) => [step.name, step.status]), [
+    ['Start', 'Completed'],
+    ['L1 Manager Approval', 'Completed'],
+    ['Venwind Validation', 'Skipped'],
+    ['Management Approval', 'Skipped'],
+    ['Finance Validation', 'In progress'],
+    ['Finance Approval', 'Not started'],
+    ['Treasury Execution', 'Not started'],
+    ['Finance Validation', 'Sent back'],
+  ]);
+  assert.equal(timeline.workflow[0].at, '2026-12-22T08:20:07.000Z');
+  assert.equal(timeline.workflow[1].assignee, 'K S Suresh');
+  assert.deepEqual(timeline.workflow[4].assignees, ['Vaishnavi Krishnamoorthy', 'Priyadarshni K']);
+  assert.equal(timeline.workflow[4].deadline, '2026-12-22T09:44:57.000Z');
+  assert.deepEqual(timeline.workflow[5].assignees, ['Priyadarshni K', 'Vaishnavi Krishnamoorthy']);
+  assert.equal(timeline.workflow[7].state, 'done');
+});

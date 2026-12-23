@@ -43,11 +43,11 @@ function slaLabel(row: AppRecordRow): string {
   return display.primary || '—';
 }
 
-function detailFields(row: AppRecordRow): Array<{ label: string; value: string; pill?: boolean }> {
+function detailFields(row: AppRecordRow, currentStep?: string): Array<{ label: string; value: string; pill?: boolean }> {
   const expense = isTravelExpenseProcess(row.process_id);
   const advance = isTravelAdvanceProcess(row.process_id);
   const amount = row.amount == null ? '—' : formatInr(Number(row.amount));
-  const current = fieldValue(row.current_step);
+  const current = fieldValue(currentStep || row.current_step);
   const subjectId = String(row.subject || '').split(/\s+from\s+/i)[0]?.trim();
   const requestNo = subjectId && /[A-Za-z]{2,}-/.test(subjectId) ? subjectId : fieldValue(row.request_id || row.id);
   return [
@@ -109,16 +109,18 @@ export default function TravelWorkflowDialog({ row, onClose }: Props) {
   const trail = useMemo(() => presentWorkflowTrail(apiSteps, events, steps, row), [apiSteps, events, steps, row]);
   const headline = row ? travelWorkflowHeadline(row, steps) : '';
   const clock = row ? workflowRequestClock(row) : { opened: '', closed: '', aging: '' };
+  const startAt = trail.find((step) => /^start$/i.test(step.name))?.at || '';
 
   if (!row) return null;
 
   const title = String(row.subject || row.request_id || 'Request');
-  const fields = detailFields(row);
+  const currentStep = trail.find((step) => step.state === 'current')?.name;
+  const fields = detailFields(row, currentStep);
 
   const dialog = (
     <div className="fixed inset-0 z-[9999] flex items-start justify-center overflow-y-auto bg-slate-900/35 p-4 sm:p-8" role="dialog" aria-modal="true" aria-label={`Workflow status for ${title}`}>
       <button type="button" className="absolute inset-0" aria-label="Close workflow" onClick={onClose} />
-      <div className="relative z-10 w-full max-w-5xl rounded-2xl bg-white shadow-[0_20px_60px_rgba(15,23,42,0.25)]">
+      <div className="relative z-10 w-full max-w-7xl rounded-2xl bg-white shadow-[0_20px_60px_rgba(15,23,42,0.25)]">
         <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div className="min-w-0">
             <p className="truncate text-base font-semibold text-slate-900">{title}</p>
@@ -136,7 +138,7 @@ export default function TravelWorkflowDialog({ row, onClose }: Props) {
 
         <div className="px-5 py-5">
           <WorkflowStatusHeading
-            opened={clock.opened}
+            opened={startAt || clock.opened}
             closed={clock.closed}
             aging={clock.aging}
             headline={headline}

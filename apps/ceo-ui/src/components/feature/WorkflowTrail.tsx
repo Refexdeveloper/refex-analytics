@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Calendar, Check, ChevronRight } from 'lucide-react';
 import { workflowDueLabel, type WorkflowTrailStep } from '@/lib/workflowTimeline';
 
@@ -67,9 +68,18 @@ function StepMark({ step }: { step: WorkflowTrailStep }) {
 }
 
 export function WorkflowTrail({ steps }: { steps: WorkflowTrailStep[] }) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const root = scrollerRef.current;
+    if (!root) return;
+    const current = root.querySelector('[data-current-step="true"]');
+    if (current instanceof HTMLElement) {
+      current.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+    }
+  }, [steps]);
   if (!steps.length) return null;
   return (
-    <div className="overflow-x-auto pb-2">
+    <div ref={scrollerRef} className="overflow-x-auto pb-2">
       <ol className="relative flex min-w-max items-start px-2">
         <div className="absolute left-8 right-8 top-[11px] h-px bg-slate-200" />
         {steps.map((step, index) => {
@@ -80,11 +90,17 @@ export function WorkflowTrail({ steps }: { steps: WorkflowTrailStep[] }) {
               .map((name) => ({ name, deadline: step.deadline })))
             .map((person) => ({ name: person.name.trim(), deadline: person.deadline || step.deadline || '' }))
             .filter((person) => person.name);
+          const showUnassigned = !cards.length && (step.state === 'current' || step.state === 'upcoming');
           return (
-            <li key={`${step.name}-${index}`} className={`relative z-10 flex shrink-0 flex-col items-center px-2 text-center ${step.note || cards.some((person) => person.deadline) ? 'w-[16rem]' : 'w-[14rem]'}`}>
+            <li
+              key={`${step.name}-${index}`}
+              data-current-step={step.state === 'current' ? 'true' : undefined}
+              className={`relative z-10 flex shrink-0 flex-col items-center px-2 text-center ${step.note || cards.some((person) => person.deadline) ? 'w-[16rem]' : 'w-[14rem]'}`}
+            >
               <StepMark step={step} />
               <p className="mt-3 text-xs font-semibold leading-snug text-slate-800">{step.name}</p>
               <span className={`mt-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${pillClass(step)}`}>{step.status}</span>
+              {showUnassigned ? <p className="mt-2 text-[11px] text-slate-400">Unassigned</p> : null}
               {cards.length ? (
                 <span className="mt-2 flex w-full flex-col items-center gap-2">
                   {cards.map((person) => {
@@ -101,7 +117,7 @@ export function WorkflowTrail({ steps }: { steps: WorkflowTrailStep[] }) {
                         </span>
                         {deadlineText ? <span className="text-[10px] leading-snug text-slate-400">Deadline: {deadlineText}</span> : null}
                         {due ? (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-orange-50 px-1.5 py-0.5 text-[10px] font-medium text-orange-600">
+                          <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium ${due.startsWith('Overdue') ? 'bg-rose-50 text-rose-600' : 'bg-orange-50 text-orange-600'}`}>
                             <Calendar className="h-3 w-3" />
                             {due}
                           </span>

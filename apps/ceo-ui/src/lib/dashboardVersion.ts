@@ -1,7 +1,10 @@
 /** Bump this on each dashboard KPI / MIS / filter change so we can revert by version. */
-export const DASHBOARD_VERSION = '2026.11.27-workspace-adoption-overall';
+export const DASHBOARD_VERSION = '2026.12.23-travel-advance-workflow-details';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'Travel Management: Travel Advance workflow status keeps the horizontal stepper and shows each Kissflow step, assignee, deadline, and Overdue.',
+  'Travel Management: Travel Expense workflow status keeps the horizontal stepper and shows each Kissflow assignee, deadline, due time, and Unassigned.',
+  'Travel Management: the Booking amount column uses the Travel Request-Venwind Booking Amount.',
   'Travel Management: the Booking amount column uses the Travel Request Booking Amount.',
   'Expense Management: the workflow stepper follows the active company branch, such as RMC, and shows each step, its status, and the person.',
   'Overview dashboard: the Company filter is removed. Application still changes the cards below.',

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AppRecordRow } from '@/services/appRecordsApi';
 import { buildTravelWorkflow, travelAgingLabel } from './travelWorkflow';
-import { presentWorkflowTrail, workflowDueLabel } from './workflowTimeline';
+import { presentWorkflowTrail, workflowDueLabel, workflowStepDisplayName } from './workflowTimeline';
 
 const NOW = new Date('2026-12-14T04:42:00Z');
 
@@ -176,5 +176,138 @@ describe('workflow trail', () => {
     expect(trail[0].note).toBeUndefined();
     expect(trail[0].assignees).toEqual([]);
     expect(trail[1].note).toBe('Sasikumar S delegated this item to Subashini R Ravichandran.');
+  });
+
+  it('keeps every travel expense assignee, the current deadline, and a clean step name', () => {
+    expect(workflowStepDisplayName('Treasury\nExecution')).toBe('Treasury Execution');
+    expect(workflowStepDisplayName('Management Approvel')).toBe('Management Approval');
+    const trail = presentWorkflowTrail(
+      [
+        {
+          name: 'L1 Manager Approval',
+          status: 'In progress',
+          state: 'current',
+          assignees: ['Yogesh Pangarkar'],
+          people: [{ name: 'Yogesh Pangarkar', deadline: '2026-12-22T17:24:00Z' }],
+          deadline: '2026-12-22T17:24:00Z',
+        },
+        { name: 'Venwind Validation', status: 'Not started', state: 'upcoming', assignees: [] },
+        {
+          name: 'Finance Approver',
+          status: 'Not started',
+          state: 'upcoming',
+          assignees: ['Vaishnavi Krishnamoorthy', 'Priyadarshni K'],
+          people: [{ name: 'Vaishnavi Krishnamoorthy' }, { name: 'Priyadarshni K' }],
+        },
+        { name: 'Treasury\nExecution', status: 'Not started', state: 'upcoming', assignees: ['Vaishnavi Krishnamoorthy'] },
+        { name: 'Management Approvel', status: 'Not started', state: 'upcoming', assignees: ['Archit Khemka'] },
+      ],
+      [],
+      [],
+    );
+    expect(trail[0]).toMatchObject({
+      name: 'L1 Manager Approval',
+      status: 'In progress',
+      deadline: '2026-12-22T17:24:00Z',
+    });
+    expect(trail[0].people?.map((person) => person.name)).toEqual(['Yogesh Pangarkar']);
+    expect(trail[1]).toMatchObject({ name: 'Venwind Validation', status: 'Not started', assignees: [] });
+    expect(trail[2].assignees).toEqual(['Vaishnavi Krishnamoorthy', 'Priyadarshni K']);
+    expect(trail[3].name).toBe('Treasury Execution');
+    expect(trail[4].name).toBe('Management Approval');
+    expect(workflowDueLabel('2026-12-22T17:24:00Z', new Date('2026-12-22T10:24:00Z'))).toBe('Due in 7h');
+  });
+
+  it('keeps the Travel Advance Kissflow path when the timeline has not loaded', () => {
+    const steps = buildTravelWorkflow({
+      id: 'PkEkzDjBaWSK',
+      request_id: 'TRAD-Entity_Org-036',
+      process_id: 'Travel advance',
+      status: 'open',
+      current_step: 'InProgress',
+      requested_by: 'Premkumar T',
+      assigned_to: 'Vaishnavi Krishnamoorthy',
+      created_at: '2026-12-22T08:17:50Z',
+    }, null, NOW);
+    expect(steps.map((step) => step.name)).toEqual([
+      'Start',
+      'L1 Manager Approval',
+      'Venwind Validation',
+      'Management Approval',
+      'Finance Validation',
+      'Finance Approval',
+      'Treasury Execution',
+      'Completed',
+    ]);
+    expect(steps[0]).toMatchObject({ status: 'Completed', assignee: 'Premkumar T' });
+    expect(steps[1]).toMatchObject({ name: 'L1 Manager Approval', status: 'In progress' });
+  });
+
+  it('keeps Travel Advance Kissflow people, skip, deadline, and overdue on the horizontal trail', () => {
+    const trail = presentWorkflowTrail(
+      [
+        { name: 'Start', assignees: ['Premkumar T'], status: 'Completed', state: 'done', at: '2026-12-22T08:20:07Z' },
+        { name: 'L1 Manager Approval', assignees: ['K S Suresh'], status: 'Completed', state: 'done', at: '2026-12-22T09:45:57Z' },
+        { name: 'Venwind Validation', status: 'Skipped', state: 'skipped' },
+        { name: 'Management Approval', status: 'Skipped', state: 'skipped' },
+        {
+          name: 'Finance Validation',
+          status: 'In progress',
+          state: 'current',
+          deadline: '2026-12-22T09:44:57Z',
+          assignees: ['Vaishnavi Krishnamoorthy', 'Priyadarshni K'],
+          people: [
+            { name: 'Vaishnavi Krishnamoorthy', deadline: '2026-12-22T09:44:57Z' },
+            { name: 'Priyadarshni K', deadline: '2026-12-22T09:44:57Z' },
+          ],
+        },
+        {
+          name: 'Finance Approval',
+          status: 'Not started',
+          state: 'upcoming',
+          assignees: ['Priyadarshni K', 'Vaishnavi Krishnamoorthy'],
+          people: [{ name: 'Priyadarshni K' }, { name: 'Vaishnavi Krishnamoorthy' }],
+        },
+        {
+          name: 'Treasury Execution',
+          status: 'Not started',
+          state: 'upcoming',
+          assignees: ['Vaishnavi Krishnamoorthy'],
+          people: [{ name: 'Vaishnavi Krishnamoorthy' }],
+        },
+      ],
+      [],
+      [],
+    );
+    expect(trail.map((step) => [step.name, step.status])).toEqual([
+      ['Start', 'Completed'],
+      ['L1 Manager Approval', 'Completed'],
+      ['Venwind Validation', 'Skipped'],
+      ['Management Approval', 'Skipped'],
+      ['Finance Validation', 'In progress'],
+      ['Finance Approval', 'Not started'],
+      ['Treasury Execution', 'Not started'],
+    ]);
+    expect(trail[0]).toMatchObject({ assignee: 'Premkumar T', at: '2026-12-22T08:20:07Z' });
+    expect(trail[1]).toMatchObject({ assignee: 'K S Suresh', at: '2026-12-22T09:45:57Z' });
+    expect(trail[2].assignees).toEqual([]);
+    expect(trail[4].people?.map((person) => person.name)).toEqual(['Vaishnavi Krishnamoorthy', 'Priyadarshni K']);
+    expect(trail[4].deadline).toBe('2026-12-22T09:44:57Z');
+    expect(trail[5].assignees).toEqual(['Priyadarshni K', 'Vaishnavi Krishnamoorthy']);
+    expect(trail[6].assignee).toBe('Vaishnavi Krishnamoorthy');
+    expect(workflowDueLabel('2026-12-22T09:44:57Z', new Date('2026-12-23T04:44:57Z'))).toBe('Overdue 19h');
+  });
+
+  it('shows a sent-back Travel Advance step as Sent back', () => {
+    const trail = presentWorkflowTrail(
+      [
+        { name: 'Finance Validation', status: 'SentBack', state: 'upcoming', assignees: ['Vaishnavi Krishnamoorthy'] },
+        { name: 'Start', status: 'In progress', state: 'current', assignees: ['Bhuvaneshwari S'] },
+      ],
+      [],
+      [],
+    );
+    expect(trail[0]).toMatchObject({ name: 'Finance Validation', status: 'Sent back', state: 'done' });
+    expect(trail[1]).toMatchObject({ name: 'Start', status: 'In progress', state: 'current' });
   });
 });
