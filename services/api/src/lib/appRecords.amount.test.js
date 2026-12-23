@@ -128,41 +128,42 @@ test('travel request id reads a nested formulated number', () => {
   assert.equal(rows[0].request_id, 'TRE-VRPL_Wind-FY26-013');
 });
 
-test('normalizeTravelExpenseAmounts requires raised and clamps claim', () => {
-  assert.deepEqual(normalizeTravelExpenseAmounts(undefined, 500), {
-    raised_amount: undefined, claimed_amount: undefined, amount: undefined,
-  });
-  assert.deepEqual(normalizeTravelExpenseAmounts(3911, 2391), {
-    raised_amount: 3911, claimed_amount: 2391, amount: 2391,
-  });
-  assert.deepEqual(normalizeTravelExpenseAmounts(2000, 5000), {
-    raised_amount: 2000, claimed_amount: 2000, amount: 2000,
-  });
-});
-
-test('travel expense live rows use claim for amount, not raised', () => {
+test('travel expense live rows use Kissflow Total Claim for amount', () => {
   const appId = 'Expense_and_Travel_Management_A00';
   const rows = buildLiveRecordRows([{
     _id: 'exp1',
     _process_id: 'Expense_Management_A00',
     Request_ID: 'Exp-1',
+    Total_Raise: 3911,
     Total_Raised_Amount: 3911,
-    Claimed_Amount: 2391,
+    Total_claim: 2391,
+    Claimed_Amount: 100,
     _status: 'InProgress',
     _created_at: '2026-10-01T10:00:00Z',
   }, {
     _id: 'exp2',
     _process_id: 'Expense_Management_A00',
     Request_ID: 'Exp-2',
-    Claimed_Amount: 900,
+    Total_claim: 900,
     _status: 'InProgress',
     _created_at: '2026-10-01T10:00:00Z',
   }, {
     _id: 'exp3',
     _process_id: 'Expense_Management_A00',
     Request_ID: 'Exp-3',
+    Total_Raise: 1000,
     Total_Raised_Amount: 1000,
-    Claimed_Amount: 2500,
+    Total_claim: 2500,
+    _status: 'InProgress',
+    _created_at: '2026-10-01T10:00:00Z',
+  }, {
+    _id: 'exp4',
+    _process_id: 'Expense_Management_A00',
+    Request_ID: 'Exp-4',
+    Total_Raise: 13115,
+    Total_claim: 0,
+    Final_Bill_Amount: 125,
+    Total_Claimable_Amount: 3946.69,
     _status: 'InProgress',
     _created_at: '2026-10-01T10:00:00Z',
   }], appId);
@@ -170,9 +171,16 @@ test('travel expense live rows use claim for amount, not raised', () => {
   assert.equal(rows[0].claimed_amount, 2391);
   assert.equal(rows[0].amount, 2391);
   assert.equal(rows[1].raised_amount, undefined);
-  assert.equal(rows[1].amount, undefined);
-  assert.equal(rows[2].amount, 1000);
-  assert.equal(rows[2].claimed_amount, 1000);
+  assert.equal(rows[1].claimed_amount, 900);
+  assert.equal(rows[1].amount, 900);
+  assert.equal(rows[2].amount, 2500);
+  assert.equal(rows[2].claimed_amount, 2500);
+  assert.equal(rows[3].raised_amount, 13115);
+  assert.equal(rows[3].claimed_amount, undefined);
+  assert.equal(rows[3].amount, null);
+  const api = serializeRecordItem(rows[0], { travel: true });
+  assert.equal(api.amount, 2391);
+  assert.equal(api.claimed_amount, 2391);
 });
 
 test('travel details skip empty and Kissflow instance linked ids', () => {
@@ -204,7 +212,8 @@ test('travel details skip empty and Kissflow instance linked ids', () => {
     Expense_Type_Concatenation: 'Travel Ticket,Local Conveyance,Food',
     Expense_Date: '2026-09-30',
     Total_Raised_Amount: 3911,
-    Claimed_Amount: 2391,
+    Total_claim: 2391,
+    Claimed_Amount: 100,
   }, 'PkEKJ_HoBNIi');
   assert.equal(expense.expense_type, 'Travel Ticket,Local Conveyance,Food');
   assert.match(String(expense.expense_date), /^2026-09-30/);
@@ -314,6 +323,25 @@ test('travel expense raised amount uses Kissflow Total Raise', () => {
     _created_at: '2026-10-01T10:00:00Z',
   }], appId);
   assert.equal(rows[0].raised_amount, 10825.81);
+});
+
+test('travel expense claimed amount uses Kissflow Total Claim', () => {
+  const appId = 'Expense_and_Travel_Management_A00';
+  const fromClaim = overlayTravelPlacesFromItems(
+    [{ id: 'PkElIVQALRVQ', process_id: 'Travel expense', claimed_amount: 810, amount: 810 }],
+    [{ _id: 'PkElIVQALRVQ', Total_claim: 845.85, Total_Claimable_Amount: 845.85, Final_Bill_Amount: 125 }],
+    appId,
+  );
+  assert.equal(fromClaim[0].claimed_amount, 845.85);
+  assert.equal(fromClaim[0].amount, 845.85);
+
+  const zeroClaim = overlayTravelPlacesFromItems(
+    [{ id: 'PkEi_2bZk_VG', process_id: 'Travel expense', claimed_amount: 13115, amount: 13115, raised_amount: 13115 }],
+    [{ _id: 'PkEi_2bZk_VG', Total_claim: 0, Total_Claimable_Amount: 0, Final_Bill_Amount: 125 }],
+    appId,
+  );
+  assert.equal(zeroClaim[0].claimed_amount, undefined);
+  assert.equal(zeroClaim[0].amount, null);
 });
 
 test('ems details skip empty and concatenate expense types', () => {

@@ -563,9 +563,16 @@ function travelBookingAmountFromRaw(raw) {
 }
 
 function travelRequestAmount(raw, processId) {
-  if (travelProcessTitle(processId) !== 'Travel request') return pickAmountFromRaw(raw);
-  const booking = travelBookingAmountFromRaw(raw);
-  return booking == null ? null : booking;
+  const title = travelProcessTitle(processId);
+  if (title === 'Travel request') {
+    const booking = travelBookingAmountFromRaw(raw);
+    return booking == null ? null : booking;
+  }
+  if (title === 'Travel expense') {
+    const claim = travelExpenseClaimedAmountFromRaw(raw);
+    return claim == null ? null : claim;
+  }
+  return pickAmountFromRaw(raw);
 }
 
 function travelProcessTitle(processId) {
@@ -624,6 +631,11 @@ const TRAVEL_EXPENSE_RAISED_KEYS = [
 const EMS_CLAIMED_KEYS = [
   'Claimed_Amount', 'Total_Claimable_Amount', 'Total_Reimbursable_Amount_single', 'Final_Bill_Amount',
 ];
+/** Kissflow Travel Expense Total Claim. Other claim fields are different amounts. */
+const TRAVEL_EXPENSE_CLAIMED_KEYS = [
+  'Total_claim',
+  'Total_Claim',
+];
 
 function travelExpenseRaisedAmountFromRaw(raw) {
   return pickFirstPositiveAmount(raw, TRAVEL_EXPENSE_RAISED_KEYS);
@@ -632,6 +644,17 @@ function travelExpenseRaisedAmountFromRaw(raw) {
 function rawHasTravelExpenseRaisedAmount(raw) {
   if (!raw || typeof raw !== 'object') return false;
   return TRAVEL_EXPENSE_RAISED_KEYS.some((field) => raw[field] != null && raw[field] !== '');
+}
+
+function travelExpenseClaimedAmountFromRaw(raw) {
+  if (!rawHasTravelExpenseClaimedAmount(raw)) return undefined;
+  const n = pickAmountAllowZero(raw, TRAVEL_EXPENSE_CLAIMED_KEYS);
+  return n != null && n > 0 ? n : undefined;
+}
+
+function rawHasTravelExpenseClaimedAmount(raw) {
+  if (!raw || typeof raw !== 'object') return false;
+  return TRAVEL_EXPENSE_CLAIMED_KEYS.some((field) => raw[field] != null && raw[field] !== '');
 }
 
 function pickFirstPositiveAmount(raw, keys) {
@@ -1029,7 +1052,7 @@ function travelDetailFieldsFromRaw(raw, requestId) {
     remarks: pickString(raw, ['Remarks']) || undefined,
     payment_status: pickString(raw, ['Payment_Status_1', 'Payement_Type']) || undefined,
     raised_amount: travelExpenseRaisedAmountFromRaw(raw),
-    claimed_amount: pickFirstPositiveAmount(raw, EMS_CLAIMED_KEYS),
+    claimed_amount: travelExpenseClaimedAmountFromRaw(raw),
     /** Kissflow SLA_Deadline — used for Travel Advance / Expense SLA cards. */
     expected_at: pickDateTime(raw, ['SLA_Deadline', 'Deadline', 'ExpectedAt', 'Expected_At']) || undefined,
   };
@@ -1267,13 +1290,12 @@ const ITSM_WORKFLOW_ASSIGNED_KEYS = [
   'AssignedTo',
 ];
 
-/** Travel expense: claim needs a raised amount and never exceeds it (else amount is the linked advance fallback). */
+/** Travel expense Claim amount is Kissflow Total Claim. */
 function travelExpenseClaimAmount(it, travel) {
   if (!travel || travelProcessTitle(String(it.process_id || '')) !== 'Travel expense') return it.amount;
-  const raised = Number(it.raised_amount);
-  if (!(raised > 0)) return null;
-  if (it.amount == null) return it.amount;
-  return Math.min(Number(it.amount), raised);
+  const claimed = Number(it.claimed_amount);
+  if (claimed > 0) return claimed;
+  return null;
 }
 
 function serializeRecordItem(it, opts = {}) {
@@ -1403,6 +1425,15 @@ function overlayTravelPlacesFromItems(records, items, applicationId) {
       }
       if (travel && key === 'raised_amount') {
         if (rawHasTravelExpenseRaisedAmount(raw)) next[key] = travelExpenseRaisedAmountFromRaw(raw);
+        continue;
+      }
+      if (travel && key === 'claimed_amount') {
+        if (rawHasTravelExpenseClaimedAmount(raw)) {
+          next[key] = travelExpenseClaimedAmountFromRaw(raw);
+          if (travelProcessTitle(String(next.process_id || raw._process_id || '')) === 'Travel expense') {
+            next.amount = next[key] ?? null;
+          }
+        }
         continue;
       }
       if (next[key] == null || next[key] === '') next[key] = details[key];
@@ -1592,6 +1623,8 @@ function travelRaiseItemFromRow(row) {
     _process_id: row.process_id || row._process_id,
     Total_Raise: row.total_raise ?? row.Total_Raise,
     Total_Raised_Amount: row.total_raised_amount ?? row.Total_Raised_Amount,
+    Total_claim: row.total_claim ?? row.Total_claim,
+    Total_Claim: row.Total_Claim,
     Final_amount: row.final_amount ?? row.Final_amount,
     Final_Total_Amount: row.final_total_amount ?? row.Final_Total_Amount,
     Total_Amount: row.total_amount ?? row.Total_Amount,
@@ -1604,6 +1637,7 @@ const TRAVEL_RAISE_SELECT = `
   i.process_id,
   i.source_payload->>'Total_Raise' AS total_raise,
   i.source_payload->>'Total_Raised_Amount' AS total_raised_amount,
+  i.source_payload->>'Total_claim' AS total_claim,
   i.source_payload->>'Final_amount' AS final_amount,
   i.source_payload->>'Final_Total_Amount' AS final_total_amount,
   i.source_payload->>'Total_Amount' AS total_amount,
@@ -1658,10 +1692,10 @@ async function overlayTravelRaisedAmountsFromDb(pool, environment, applicationId
 let travelRaiseKissflowCache = { at: 0, environment: '', applicationId: '', items: [] };
 const TRAVEL_RAISE_KISSFLOW_TTL_MS = 10 * 60 * 1000;
 
-/** Newest Travel Expense rows can sit in cache before the snapshot run stores Total Raise. */
+/** Newest Travel Expense rows can sit in cache before the snapshot run stores Total Raise / Total Claim. */
 async function overlayTravelRaisedAmountsFromKissflow(pool, environment, applicationId, records) {
   if (!isTravelApp(applicationId) || !records?.length) return records || [];
-  if (!travelExpenseMissingRaisedIds(records).length) return records;
+  if (!travelExpenseIds(records).length) return records;
   try {
     const now = Date.now();
     let items = [];

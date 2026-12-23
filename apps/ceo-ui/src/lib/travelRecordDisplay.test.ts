@@ -96,15 +96,18 @@ describe('travel column packs', () => {
 });
 
 describe('normalizeTravelExpenseAmounts', () => {
-  it('blocks claim without raised and clamps claim above raised', () => {
+  it('shows Total Claim as Claim amount, including when it is above Raised', () => {
     expect(normalizeTravelExpenseAmounts(undefined, 500)).toEqual({
-      raised_amount: undefined, claimed_amount: undefined, amount: undefined,
+      raised_amount: undefined, claimed_amount: 500, amount: 500,
     });
     expect(normalizeTravelExpenseAmounts(3911, 2391)).toEqual({
       raised_amount: 3911, claimed_amount: 2391, amount: 2391,
     });
     expect(normalizeTravelExpenseAmounts(2000, 5000)).toEqual({
-      raised_amount: 2000, claimed_amount: 2000, amount: 2000,
+      raised_amount: 2000, claimed_amount: 5000, amount: 5000,
+    });
+    expect(normalizeTravelExpenseAmounts(810, 0)).toEqual({
+      raised_amount: 810, claimed_amount: undefined, amount: undefined,
     });
   });
 
@@ -114,10 +117,10 @@ describe('normalizeTravelExpenseAmounts', () => {
       { id: '2', process_id: 'Travel request', amount: 5000 },
       { id: '3', process_id: 'Travel expense', claimed_amount: 400, amount: 400 },
     ]);
-    expect(rows[0].amount).toBe(1000);
-    expect(rows[0].claimed_amount).toBe(1000);
+    expect(rows[0].amount).toBe(2500);
+    expect(rows[0].claimed_amount).toBe(2500);
     expect(rows[1].amount).toBe(5000);
-    expect(rows[2].amount).toBeUndefined();
+    expect(rows[2].amount).toBe(400);
     expect(rows[2].raised_amount).toBeUndefined();
   });
 });

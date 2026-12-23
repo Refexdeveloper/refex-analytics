@@ -1,7 +1,8 @@
 /** Bump this on each dashboard KPI / MIS / filter change so we can revert by version. */
-export const DASHBOARD_VERSION = '2026.12.23-travel-advance-workflow-details';
+export const DASHBOARD_VERSION = '2026.12.23-travel-expense-total-claim';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'Travel Management: the Claim amount column uses the Travel Expense Total Claim.',
   'Travel Management: Travel Advance workflow status keeps the horizontal stepper and shows each Kissflow step, assignee, deadline, and Overdue.',
   'Travel Management: Travel Expense workflow status keeps the horizontal stepper and shows each Kissflow assignee, deadline, due time, and Unassigned.',
   'Travel Management: the Booking amount column uses the Travel Request-Venwind Booking Amount.',

@@ -101,8 +101,8 @@ export function isTravelExpenseRow(row: AppRecordRow): boolean {
 }
 
 /**
- * Travel Expense MIS: (A) no Claim without Raised; (B) Claim cannot exceed Raised.
- * Claim column is `amount` (and `claimed_amount`).
+ * Travel Expense Claim amount is Kissflow Total Claim.
+ * Raised amount stays independent so Claim can show the Total Claim value.
  */
 export function normalizeTravelExpenseAmounts(
   raised: unknown,
@@ -111,13 +111,7 @@ export function normalizeTravelExpenseAmounts(
   const raisedN = Number(raised);
   const claimN = Number(claimed);
   const raisedOk = Number.isFinite(raisedN) && raisedN > 0 ? raisedN : undefined;
-  if (!raisedOk) {
-    return { raised_amount: undefined, claimed_amount: undefined, amount: undefined };
-  }
-  if (!Number.isFinite(claimN) || claimN <= 0) {
-    return { raised_amount: raisedOk, claimed_amount: undefined, amount: undefined };
-  }
-  const claimOk = claimN > raisedOk ? raisedOk : claimN;
+  const claimOk = Number.isFinite(claimN) && claimN > 0 ? claimN : undefined;
   return { raised_amount: raisedOk, claimed_amount: claimOk, amount: claimOk };
 }
 
