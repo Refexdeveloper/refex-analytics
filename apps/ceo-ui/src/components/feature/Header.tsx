@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { LogOut, Menu, Search, X } from 'lucide-react';
 import { useAuth } from '@/hooks/AuthContext';
 import { REFEXONE_LOGO_URL } from '@/constants/branding';
+import HomeButton from '@/components/feature/HomeButton';
 
 interface BreadcrumbItem {
   label: string;
@@ -20,6 +21,8 @@ interface HeaderProps {
   /** Refexone embed shell — no sidebar menu / lighter chrome */
   embed?: boolean;
   actions?: ReactNode;
+  /** Application dashboards: Home sits in the top-right corner. */
+  showHome?: boolean;
 }
 
 export default function Header({
@@ -31,6 +34,7 @@ export default function Header({
   menuOpen,
   embed = false,
   actions,
+  showHome = false,
 }: HeaderProps) {
   const navigate = useNavigate();
   const { logout } = useAuth();
@@ -146,6 +150,8 @@ export default function Header({
           <LogOut className="h-[18px] w-[18px]" />
         </button>
       ) : null}
+
+      {showHome ? <HomeButton /> : null}
     </header>
   );
 }

@@ -7,6 +7,7 @@ import PageMotion from '@/components/ui/PageMotion';
 import { useAuth } from '@/hooks/AuthContext';
 import { duration, easeOutExpo } from '@/lib/motion';
 import { readEmbedFromSearch, resolveEmbedReturnUrl } from '@/lib/embedMode';
+import { isApplicationDashboardPath } from '@/lib/homePage';
 import { isPublicPath } from '@/lib/publicPaths';
 
 interface BreadcrumbItem {
@@ -41,6 +42,7 @@ export default function Layout({ children, breadcrumbs, title, embedAppTitle, em
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const embed = embedProp ?? readEmbedFromSearch(searchParams);
+  const showHome = isApplicationDashboardPath(location.pathname);
 
   useEffect(() => {
     const mq = window.matchMedia(MOBILE_MQ);
@@ -144,6 +146,7 @@ export default function Layout({ children, breadcrumbs, title, embedAppTitle, em
           menuOpen={embed ? false : isMobile ? mobileNavOpen : sidebarOpen}
           embed={embed}
           actions={embed ? undefined : headerActions}
+          showHome={showHome}
         />
         <main className={`w-full max-w-[1600px] px-3 py-3 sm:px-5 sm:py-5 lg:px-6 ${embed ? 'max-w-none' : ''}`}>
           <PageMotion>{children}</PageMotion>

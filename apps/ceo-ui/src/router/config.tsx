@@ -18,6 +18,7 @@ const routes: RouteObject[] = [
   { path: '/login', element: <LoginPage /> },
   { path: '/reset-password', element: <ResetPasswordPage /> },
   { path: '/', element: <Navigate to="/dashboard" replace /> },
+  { path: '/home', element: <Navigate to="/dashboard" replace /> },
   { path: '/dashboard', element: <DashboardPage /> },
   { path: '/applications', element: <ApplicationsPage /> },
   { path: '/applications/:id', element: <ApplicationDetail /> },

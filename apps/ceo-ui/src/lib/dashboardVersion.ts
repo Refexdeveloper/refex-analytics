@@ -1,7 +1,8 @@
 /** Bump this on each dashboard KPI / MIS / filter change so we can revert by version. */
-export const DASHBOARD_VERSION = '2026.12.23-travel-expense-total-claim';
+export const DASHBOARD_VERSION = '2026.12.23-app-dashboard-home';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'Every application dashboard: a Home button in the top-right corner opens the overview home page.',
   'Travel Management: the Claim amount column uses the Travel Expense Total Claim.',
   'Travel Management: Travel Advance workflow status keeps the horizontal stepper and shows each Kissflow step, assignee, deadline, and Overdue.',
   'Travel Management: Travel Expense workflow status keeps the horizontal stepper and shows each Kissflow assignee, deadline, due time, and Unassigned.',
