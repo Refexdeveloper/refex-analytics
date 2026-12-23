@@ -1,7 +1,7 @@
 /**
  * Kissflow CEO component URLs — analytics host (stable short paths).
  * Set VITE_CEO_HOST (build/runtime) so help-text links match the deployed URL.
- * Paths stay /techhelpdesk|/travel|/expense|/solar.
+ * Paths stay /techhelpdesk|/travel|/expense|/solar|/project|/lead|/p2p.
  */
 import { CEO_VIEWS, ceoViewPath } from './ceoViews';
 

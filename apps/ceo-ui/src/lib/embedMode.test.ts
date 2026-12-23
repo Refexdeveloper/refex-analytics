@@ -16,7 +16,7 @@ describe('shouldOpenPmInKissflow', () => {
     );
   });
 
-  it('keeps the normal dashboard on the Notification Engine app page', () => {
+  it('opens Project Management on the CEO short URL from the analytics dashboard', () => {
     expect(shouldOpenPmInKissflow(false, 'Project_Management_Tracker_A00', 'Project Management')).toBe(false);
     expect(
       buildAppOpenPath({
@@ -25,7 +25,23 @@ describe('shouldOpenPmInKissflow', () => {
         tab: 'dashboard',
         embed: false,
       }),
-    ).toBe('/applications/production-Project_Management_Tracker_A00?tab=dashboard');
+    ).toBe('/project?embed=1&mirror=1&tab=dashboard');
+    expect(
+      buildAppOpenPath({
+        environment: 'production',
+        applicationId: 'Lead_Trcaker_A00',
+        tab: 'dashboard',
+        embed: false,
+      }),
+    ).toBe('/lead?embed=1&mirror=1&tab=dashboard');
+    expect(
+      buildAppOpenPath({
+        environment: 'production',
+        applicationId: 'Procurement_to_Pay_A00',
+        tab: 'dashboard',
+        embed: false,
+      }),
+    ).toBe('/p2p?embed=1&mirror=1&tab=dashboard');
   });
 
   it('does not send other apps or sub-tasks to Kissflow', () => {

@@ -24,6 +24,9 @@ describe('ceoDashboardUrls host config', () => {
     expect(kissflowCeoDashboardUrl('Solar_Site_Expense_Governance_Syst_A00', host)).toBe(
       `${host}/solar`,
     );
+    expect(kissflowCeoDashboardUrl('Project_Management_Tracker_A00', host)).toBe(`${host}/project`);
+    expect(kissflowCeoDashboardUrl('Lead_Trcaker_A00', host)).toBe(`${host}/lead`);
+    expect(kissflowCeoDashboardUrl('Procurement_to_Pay_A00', host)).toBe(`${host}/p2p`);
   });
 
   it('rebuilds help-text link list when the configured URL changes', () => {
@@ -37,12 +40,14 @@ describe('ceoDashboardUrls host config', () => {
       'https://ceo.refex-analytics.example/travel',
       'https://ceo.refex-analytics.example/expense',
       'https://ceo.refex-analytics.example/solar',
+      'https://ceo.refex-analytics.example/project',
+      'https://ceo.refex-analytics.example/lead',
+      'https://ceo.refex-analytics.example/p2p',
     ]);
   });
 
-  it('leaves other applications without a CEO component URL', () => {
-    expect(kissflowCeoDashboardUrl('Lead_Trcaker_A00', 'https://x.example')).toBe('');
-    expect(kissflowCeoDashboardUrl('Project_Management_Tracker_A00', 'https://x.example')).toBe('');
+  it('leaves unknown applications without a CEO component URL', () => {
+    expect(kissflowCeoDashboardUrl('Unknown_App_A00', 'https://x.example')).toBe('');
   });
 
   it('falls back to a resolvable host when no override is passed', () => {

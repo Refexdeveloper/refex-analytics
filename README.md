@@ -35,6 +35,9 @@ CEO help-text links follow the configured host:
 | Travel | http://localhost:5179/travel | …/travel/records |
 | Expense | http://localhost:5179/expense | …/expense/records |
 | Solar | http://localhost:5179/solar | …/solar/records |
+| Project Management | http://localhost:5179/project | …/project/records |
+| Lead Tracker | http://localhost:5179/lead | …/lead/records |
+| Procurement to Pay | http://localhost:5179/p2p | …/p2p/records |
 
 ## Run locally
 

@@ -5,7 +5,7 @@ function normalizeCeoHost(value) {
 
 function listUrls(host) {
   const base = normalizeCeoHost(host);
-  return ['techhelpdesk', 'travel', 'expense', 'solar'].map((slug) => `${base}/${slug}`);
+  return ['techhelpdesk', 'travel', 'expense', 'solar', 'project', 'lead', 'p2p'].map((slug) => `${base}/${slug}`);
 }
 
 const a = listUrls('https://refex-analytics-ui.example.run.app/');

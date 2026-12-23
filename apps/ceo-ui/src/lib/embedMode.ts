@@ -243,10 +243,6 @@ export function buildAppOpenPath(opts: {
 }): string {
   const appId = String(opts.applicationId || '').trim().replace(/^(production|development)-/i, '');
   const tab = opts.tab || 'dashboard';
-  if (opts.embed) {
-    const returnTo = opts.fromSearch ? readEmbedReturnUrl(opts.fromSearch) : null;
-    return buildEmbedAppPath(appId, tab, returnTo, opts.fromSearch);
-  }
   // Analytics: Dashboard "Open" uses separate CEO short URLs when available.
   const ceoView = CEO_VIEWS.find((v) => v.applicationId === appId);
   if (ceoView) {
@@ -256,7 +252,16 @@ export function buildAppOpenPath(opts: {
       mirror: '1',
       tab: tab === 'records' ? 'records' : 'dashboard',
     });
+    if (opts.embed && opts.fromSearch) {
+      const returnTo = readEmbedReturnUrl(opts.fromSearch);
+      if (returnTo) q.set(RETURN_TO_QUERY, returnTo);
+      copyEmbedUserParams(opts.fromSearch, q);
+    }
     return `${path}?${q.toString()}`;
+  }
+  if (opts.embed) {
+    const returnTo = opts.fromSearch ? readEmbedReturnUrl(opts.fromSearch) : null;
+    return buildEmbedAppPath(appId, tab, returnTo, opts.fromSearch);
   }
   const env = String(opts.environment || 'production').toLowerCase() === 'production' ? 'production' : 'development';
   return `/applications/${env}-${appId}?tab=${tab}`;

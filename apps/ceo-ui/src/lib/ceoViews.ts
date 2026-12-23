@@ -41,6 +41,27 @@ export const CEO_VIEWS: CeoViewDef[] = [
     routeApplicationId: 'production-Solar_Site_Expense_Governance_Syst_A00',
     description: 'Solar CEO embed — Dashboard & Records',
   },
+  {
+    slug: 'project',
+    title: 'Project Management',
+    applicationId: 'Project_Management_Tracker_A00',
+    routeApplicationId: 'production-Project_Management_Tracker_A00',
+    description: 'Project Management CEO embed — Dashboard & Records',
+  },
+  {
+    slug: 'lead',
+    title: 'Lead Tracker',
+    applicationId: 'Lead_Trcaker_A00',
+    routeApplicationId: 'production-Lead_Trcaker_A00',
+    description: 'Lead Tracker CEO embed — Dashboard & Records',
+  },
+  {
+    slug: 'p2p',
+    title: 'Procurement to Pay',
+    applicationId: 'Procurement_to_Pay_A00',
+    routeApplicationId: 'production-Procurement_to_Pay_A00',
+    description: 'Procurement to Pay CEO embed — Dashboard & Records',
+  },
 ];
 
 export function ceoViewBySlug(slug?: string | null): CeoViewDef | undefined {

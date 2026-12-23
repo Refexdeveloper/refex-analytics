@@ -11,7 +11,7 @@ type Props = {
 };
 
 /**
- * Separate CEO view at a stable short URL (/techhelpdesk, /travel, …).
+ * Separate CEO view at a stable short URL (/techhelpdesk, /travel, /project, /lead, /p2p, …).
  * Renders the same ApplicationDetail embed shell as NE; keeps the short path in the address bar.
  */
 export default function CeoEmbedView({ view, defaultTab = 'dashboard' }: Props) {

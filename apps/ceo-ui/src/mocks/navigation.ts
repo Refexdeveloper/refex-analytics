@@ -32,7 +32,7 @@ export const navigationItems: NavItem[] = [
   {
     id: 'ceo',
     label: 'CEO dashboards',
-    hint: 'Separate URLs · /techhelpdesk · /travel · /expense · /solar',
+    hint: 'Separate URLs · /techhelpdesk · /travel · /expense · /solar · /project · /lead · /p2p',
     icon: PanelsTopLeft,
     path: '/ceo',
   },

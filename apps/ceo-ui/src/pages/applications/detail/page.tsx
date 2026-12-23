@@ -121,7 +121,7 @@ export default function ApplicationDetail() {
   }, [searchParams, setSearchParams, tabs]);
 
   const setTab = (tab: string) => {
-    // On stable CEO URLs (/techhelpdesk, /travel/records, …) keep the short path.
+    // On stable CEO URLs (/techhelpdesk, /travel/records, /project, /lead, /p2p, …) keep the short path.
     if (ceoView) {
       const path = ceoViewPath(ceoView.slug, tab === 'records' ? 'records' : 'dashboard');
       const next = withEmbedParams(searchParams, { tab });

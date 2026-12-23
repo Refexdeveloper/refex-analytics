@@ -19,6 +19,9 @@ Each CEO app is its **own view** with a **stable short URL** (address bar stays 
 | Travel | `/travel` | `/travel/records` |
 | Expense | `/expense` | `/expense/records` |
 | Solar | `/solar` | `/solar/records` |
+| Project Management | `/project` | `/project/records` |
+| Lead Tracker | `/lead` | `/lead/records` |
+| Procurement to Pay | `/p2p` | `/p2p/records` |
 
 Catalog: `apps/ceo-ui/src/lib/ceoViews.ts`  
 Shell: `apps/ceo-ui/src/pages/ceo/CeoEmbedView.tsx` (same embed UI as NE)
@@ -26,6 +29,9 @@ Shell: `apps/ceo-ui/src/pages/ceo/CeoEmbedView.tsx` (same embed UI as NE)
 Local examples:
 - http://localhost:5179/techhelpdesk
 - http://localhost:5179/travel/records
+- http://localhost:5179/project
+- http://localhost:5179/lead
+- http://localhost:5179/p2p
 
 After an **approved** deploy, Kissflow CEO components point at:
 

@@ -22,6 +22,9 @@ const CEO_SLUGS = {
   travel: 'Expense_and_Travel_Management_A00',
   expense: 'EMS_001_A00',
   solar: 'Solar_Site_Expense_Governance_Syst_A00',
+  project: 'Project_Management_Tracker_A00',
+  lead: 'Lead_Trcaker_A00',
+  p2p: 'Procurement_to_Pay_A00',
 };
 
 /**

@@ -36,6 +36,7 @@ import {
   resolveEmbedOpenUrl,
   withEmbedParams,
 } from '@/lib/embedMode';
+import { CEO_VIEWS } from '@/lib/ceoViews';
 import EmbedDashboardHero from '@/components/feature/EmbedDashboardHero';
 import EmbedKpiCard, { EMBED_ADOPTION_THEME, EMBED_EXEC_KPI_THEMES, NeP2pBackdrop, neKpiBalancedGridClass } from '@/components/feature/EmbedKpiCard';
 import { neAppHeroTitle, resolveNeAppKind } from '@/lib/neKpiIcons';
@@ -853,6 +854,22 @@ export default function DashboardPage() {
                         embed={embed}
                         focus={dashCard}
                         onOpen={() => {
+                          const appId = String(app.application_id || '')
+                            .trim()
+                            .replace(/^(production|development)-/i, '');
+                          const ceoView = CEO_VIEWS.find((view) => view.applicationId === appId);
+                          if (ceoView) {
+                            navigate(
+                              buildAppOpenPath({
+                                environment: app.environment,
+                                applicationId: app.application_id,
+                                tab: 'dashboard',
+                                embed,
+                                fromSearch: searchParams,
+                              }),
+                            );
+                            return;
+                          }
                           const stored = resolveEmbedOpenUrl({
                             embed,
                             applicationId: app.application_id,

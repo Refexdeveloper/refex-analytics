@@ -156,7 +156,7 @@ export const EMBED_EXEC_KPI_THEMES: EmbedKpiTheme[] = [
   },
 ];
 
-/** Scene tones aligned with CEO `/techhelpdesk` `/travel` `/expense` `/solar` shells. */
+/** Scene tones aligned with CEO `/techhelpdesk` `/travel` `/expense` `/solar` `/project` `/lead` `/p2p` shells. */
 const DASH_SCENE: Record<NeAppKind, { soft: string; deep: string; ink: string }> = {
   consolidated: { soft: '#d5e3f8', deep: '#8eafdf', ink: '#ffffff' },
   itsm: { soft: '#7ecfe4', deep: '#3eb4d0', ink: '#ffffff' },
